@@ -11,6 +11,7 @@ class ToolRoute(str, Enum):
     SEARCH = "SEARCH"
     ASK = "ASK"
     CALCULATE = "CALCULATE"
+    LOCAL = "LOCAL"
 
 
 VALID_DECISION_SOURCES = {"deterministic", "learned", "fallback"}

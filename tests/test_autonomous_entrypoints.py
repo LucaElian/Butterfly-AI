@@ -98,6 +98,8 @@ def test_public_learning_cli_is_autonomy():
     assert args.func.__name__ == "command_utility_benchmark"
     args = parser.parse_args(["utility-smoke"])
     assert args.func.__name__ == "command_utility_smoke"
+    args = parser.parse_args(["local-tool-benchmark"])
+    assert args.func.__name__ == "command_local_tool_benchmark"
     args = parser.parse_args(["autonomy-loop", "--cycles", "1", "--sleep-seconds", "0"])
     assert args.func.__name__ == "command_autonomy_loop"
     args = parser.parse_args(["stop-autonomy"])

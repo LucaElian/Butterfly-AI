@@ -26,7 +26,7 @@ def _tokens(text: str) -> list[str]:
 
 
 def _build_model(rows: list[dict[str, Any]]):
-    labels = [route.value for route in ToolRoute]
+    labels = sorted({str(row["route"]).upper() for row in rows})
     doc_counts = Counter()
     token_counts: dict[str, Counter[str]] = {label: Counter() for label in labels}
     total_tokens = Counter()

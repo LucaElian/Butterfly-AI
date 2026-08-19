@@ -252,6 +252,11 @@ def command_grounded_synthesis_benchmark(_args):
     from .grounded_synthesis_benchmark import print_grounded_synthesis_benchmark
 
     raise SystemExit(print_grounded_synthesis_benchmark())
+
+def command_local_tool_benchmark(_args):
+    from .local_tool_benchmark import print_local_tool_benchmark
+
+    raise SystemExit(print_local_tool_benchmark())
 def command_utility_smoke(_args):
     from .utility_smoke import print_utility_smoke
 
@@ -446,6 +451,9 @@ def build_parser():
 
     sp = sub.add_parser("grounded-synthesis-benchmark")
     sp.set_defaults(func=command_grounded_synthesis_benchmark)
+
+    sp = sub.add_parser("local-tool-benchmark")
+    sp.set_defaults(func=command_local_tool_benchmark)
 
     sp = sub.add_parser("utility-smoke")
     sp.set_defaults(func=command_utility_smoke)

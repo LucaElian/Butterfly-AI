@@ -12,6 +12,7 @@ from .config import ROOT
 from .epistemic.engine import EpistemicEngine
 from .knowledge import KnowledgeStore, TEMPORAL_RE, answer_knowledge_query
 from .tool_router import determine_tool_route
+from .tool_decision import ToolRoute
 
 
 getcontext().prec = 28
@@ -290,6 +291,88 @@ def parse_knowledge_request(prompt: str) -> dict[str, str] | None:
 
     return None
 
+def _format_bytes(value: int | float | None) -> str:
+    if value is None:
+        return "unknown"
+    size = float(value)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024 or unit == "TB":
+            return f"{size:.1f} {unit}" if unit != "B" else f"{int(size)} B"
+        size /= 1024
+    return f"{size:.1f} TB"
+
+
+def _format_local_answer(result) -> str:
+    if not result.success:
+        if result.tool == "local.unsupported":
+            return "Esa capacidad todavia no esta habilitada en Safe Local Tools v1; por ahora solo puedo observar en modo lectura."
+        if result.tool == "local.ask":
+            return "Necesito una ruta o referencia local mas concreta para hacerlo de forma segura."
+        return f"No pude ejecutar {result.tool}: {result.error or 'error desconocido'}."
+
+    data = result.data or {}
+    if result.tool == "filesystem.list":
+        entries = data.get("entries", [])[:20]
+        lines = [f"Archivos en {data.get('path')}:"]
+        for item in entries:
+            kind = "dir" if item.get("is_dir") else "file"
+            lines.append(f"- [{kind}] {item.get('name')} ({_format_bytes(item.get('size_bytes'))})")
+        return "\n".join(lines)
+    if result.tool == "filesystem.find":
+        matches = data.get("matches", [])[:20]
+        if not matches:
+            return "No encontre archivos que coincidan con esa busqueda local."
+        lines = [f"Encontre {data.get('match_count', len(matches))} archivo(s):"]
+        for item in matches:
+            lines.append(f"- {item.get('path')}")
+        return "\n".join(lines)
+    if result.tool == "filesystem.info":
+        return (
+            f"{data.get('path')}\n"
+            f"Tipo: {'carpeta' if data.get('is_dir') else 'archivo'}\n"
+            f"Tamano: {_format_bytes(data.get('size_bytes'))}\n"
+            f"Modificado: {data.get('modified_at')}"
+        )
+    if result.tool == "filesystem.read":
+        text = str(data.get("text") or "")
+        preview = text[:1800]
+        suffix = "\n[contenido truncado]" if data.get("truncated") else ""
+        return f"Contenido de {data.get('path')}:\n\n{preview}{suffix}"
+    if result.tool == "filesystem.search_text":
+        rows = data.get("results", [])[:20]
+        if not rows:
+            return "No encontre ese texto en la busqueda local."
+        lines = [f"Apariciones de '{data.get('query')}':"]
+        for row in rows:
+            lines.append(f"- {row.get('path')}")
+            for match in row.get("matches", [])[:3]:
+                lines.append(f"  L{match.get('line')}: {match.get('text')}")
+        return "\n".join(lines)
+    if result.tool == "system.time":
+        return f"Hora local: {data.get('local_time')}"
+    if result.tool == "system.info":
+        return f"Sistema: {data.get('platform')} | Maquina: {data.get('machine')} | Host: {data.get('hostname')}"
+    if result.tool == "system.disk":
+        return f"Disco {data.get('anchor')}: libre {_format_bytes(data.get('free_bytes'))} de {_format_bytes(data.get('total_bytes'))}."
+    if result.tool == "system.memory":
+        if data.get("available_bytes") is not None:
+            return f"RAM: disponible {_format_bytes(data.get('available_bytes'))} de {_format_bytes(data.get('total_bytes'))} ({data.get('percent')}% usada)."
+        return f"RAM: {data.get('note', 'informacion limitada disponible')}."
+    if result.tool == "system.cpu":
+        return f"CPU: {data.get('processor') or data.get('machine')} | nucleos logicos: {data.get('cpu_count')}"
+    if result.tool == "system.processes":
+        procs = data.get("processes", [])[:20]
+        if not procs:
+            return "No encontre procesos que coincidan con esa busqueda."
+        lines = [f"Procesos encontrados ({data.get('count', len(procs))}):"]
+        for proc in procs:
+            lines.append(f"- PID {proc.get('pid')}: {proc.get('name')} {proc.get('exe') or ''}".strip())
+        return "\n".join(lines)
+    if result.tool == "system.python":
+        return f"Python: {data.get('version')} ({data.get('implementation')})\nExecutable: {data.get('executable')}"
+    return str(data)
+
+
 def route_deterministic(prompt: str) -> RuntimeResponse | None:
     arithmetic = parse_arithmetic(prompt)
     if arithmetic is not None:
@@ -383,14 +466,40 @@ class ButterflyRuntime:
         knowledge_store = KnowledgeStore()
         memory_hits = knowledge_store.search(prompt, limit=1, require_fresh=bool(TEMPORAL_RE.search(prompt)))
         tool_route = determine_tool_route(prompt, memory_available=bool(memory_hits))
-        if tool_route.route in {"SEARCH", "MEMORY"}:
-            mode = "web" if tool_route.route == "SEARCH" else "memory"
+        if tool_route.route in {ToolRoute.SEARCH, ToolRoute.MEMORY, "SEARCH", "MEMORY"}:
+            mode = "web" if tool_route.route == ToolRoute.SEARCH or tool_route.route == "SEARCH" else "memory"
             result = answer_knowledge_query(prompt, mode=mode, store=knowledge_store)
             metadata = dict(result)
             metadata["capability"] = result["route"]
             metadata["trigger"] = tool_route.reason
             metadata["tool_route"] = tool_route.to_dict()
             return RuntimeResponse(result["answer"], result["route"], False, metadata)
+
+        if tool_route.route == ToolRoute.LOCAL or tool_route.route == "LOCAL":
+            from .tools.registry import execute_tool_call, select_local_tool
+
+            call = select_local_tool(prompt)
+            if call is None:
+                return RuntimeResponse(
+                    "Necesito una referencia local mas concreta para hacerlo de forma segura.",
+                    "local",
+                    False,
+                    {"route": "local", "success": False, "grounded": False, "tool_route": tool_route.to_dict()},
+                )
+            result = execute_tool_call(call, base_dir=ROOT)
+            metadata = {
+                "route": "local",
+                "capability": "local",
+                "tool": result.tool,
+                "arguments": call.arguments,
+                "success": result.success,
+                "grounded": bool(result.success),
+                "tool_call": call.to_dict(),
+                "tool_result": result.to_dict(),
+                "tool_route": tool_route.to_dict(),
+            }
+            metadata.update(result.metadata)
+            return RuntimeResponse(_format_local_answer(result), "local", False, metadata)
 
         return self.neural_respond(prompt, history, **generation_kwargs)
 

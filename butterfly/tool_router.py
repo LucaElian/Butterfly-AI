@@ -44,7 +44,7 @@ def deterministic_tool_decision(prompt: str, *, memory_available: bool = False) 
     if re.search(r"\d", low) and re.search(r"\b(haceme la cuenta|cuenta rapida|calcula|calculame|calculo|iva|multiplica|divide|suma|resta|restame|sacale)\b", low):
         return _decision(ToolRoute.CALCULATE, "calculation_intent", 0.9)
 
-    if re.search(r"\b(no busques|sin buscar|no uses internet|no uses memoria|definime|como concepto|como verbo|memoria ram|memoria en computacion)\b", low):
+    if re.search(r"\b(no busques|sin buscar|no uses internet|no uses memoria|definime|como concepto|como verbo|memoria en computacion)\b", low):
         return _decision(ToolRoute.ANSWER, "explicit_offline_answer", 0.86)
 
     if re.match(r"^/(?:search|buscar|investigar)\s+", raw, flags=re.I):
@@ -52,14 +52,21 @@ def deterministic_tool_decision(prompt: str, *, memory_available: bool = False) 
 
     if re.match(r"^/(?:memory|memoria|recuerdo)\s+", raw, flags=re.I):
         return _decision(ToolRoute.MEMORY, "manual_memory", 1.0)
-    if re.search(r"\b(recordame|que vimos|lo que ya vimos|ya vimos|que encontraste antes|que encontramos|memoria sobre|busca en recuerdos|recuerdos|guardado|habiamos visto|hablamos de|dijimos antes|te acordas|no recuerdo si hablamos|anotaste|tus notas|registro previo|recupera contexto|tenes guardado|lo anterior|relee lo que guardaste)\b", low):
+    if re.search(r"\b(recordame|que vimos|lo que ya vimos|ya vimos|que encontraste antes|que encontramos|memoria sobre|recuerdo sobre|busca en memoria|busca en recuerdos|recuerdos|guardado|habiamos visto|hablamos de|dijimos antes|te acordas|no recuerdo si hablamos|anotaste|tus notas|registro previo|recupera contexto|tenes guardado|lo anterior|relee lo que guardaste)\b", low):
         return _decision(ToolRoute.MEMORY, "memory_requested", 0.94)
+
+    from .tools.registry import select_local_tool
+
+    local_call = select_local_tool(raw)
+    if local_call is not None:
+        if local_call.tool == "local.unsupported":
+            return _decision(ToolRoute.ASK, "unsupported_or_side_effect_action", 0.9)
+        if local_call.tool == "local.ask":
+            return _decision(ToolRoute.ASK, local_call.arguments.get("reason", "local_tool_needs_clarification"), 0.86)
+        return _decision(ToolRoute.LOCAL, "local_tool_required", 0.92)
 
     if re.search(r"\b(quien gano ayer|quien gano|que gano ayer|cual salio|que paso ayer con eso|ayer fue mejor|que hago con eso|sirve o no sirve|cual de los dos|lo dejo asi|que dijo|cuando fue eso|eso conviene|hacelo)\b", low):
         return _decision(ToolRoute.ASK, "missing_context_or_confirmation", 0.84)
-
-    if re.search(r"\b(version tengo instalada|que version tengo|version instalada|instalado en mi pc|instalada en mi pc|en mi computadora|en mi compu|mis discos|espacio queda|que tengo instalado|python corriendo|archivo en mi compu|exe ese|prendido ollama)\b", low):
-        return _decision(ToolRoute.ASK, "local_tool_required", 0.88)
 
     action_verbs = (
         r"abrime|cerrar|cerra|mov[eé]|mover|mueve|moveme|instala|instal[aá]|elimina|borra|borrame|"
