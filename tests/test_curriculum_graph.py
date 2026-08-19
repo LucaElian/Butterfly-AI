@@ -2,6 +2,7 @@ from butterfly.learning.curriculum_graph import (
     load_seed,
     seed_fingerprint,
     validate_seed,
+    _node_rotation_state,
 )
 
 
@@ -26,6 +27,33 @@ def test_curriculum_spans_multiple_domains():
 def test_curriculum_fingerprint_is_stable():
     seed = load_seed()
     assert seed_fingerprint(seed) == seed_fingerprint(seed)
+
+
+
+def test_node_rotation_penalizes_repeated_recent_failures():
+    row = {
+        "attempts": [
+            {"outcome": "rejected"},
+            {"outcome": "unsafe_subject_gain"},
+            {"outcome": "rejected"},
+        ]
+    }
+    settings = {
+        "node_rotation": {
+            "enabled": True,
+            "recent_window": 6,
+            "cooldown_after_recent_failures": 3,
+            "failure_penalty": 0.08,
+            "unsafe_gain_penalty": 0.04,
+            "cooldown_penalty": 0.35,
+        }
+    }
+
+    rotation = _node_rotation_state(row, settings)
+
+    assert rotation["cooldown"] is True
+    assert rotation["recent_failures"] == 3
+    assert rotation["penalty"] >= 0.35
 
 
 def test_verified_material_reopens_plateau_node(tmp_path, monkeypatch):

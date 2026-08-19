@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "providers": [
+    "wikipedia",
+    "duckduckgo"
+  ],
+  "source_policy": {
+    "default_trust": 0.5,
+    "categories": {
+      "primary": 0.95,
+      "standards": 0.92,
+      "academic": 0.9,
+      "encyclopedia": 0.72,
+      "reputable_general": 0.62,
+      "unknown": 0.5
+    },
+    "domain_rules": [
+      {
+        "domain": "wikipedia.org",
+        "category": "encyclopedia"
+      },
+      {
+        "domain": "mediawiki.org",
+        "category": "standards"
+      },
+      {
+        "domain": "python.org",
+        "category": "primary"
+      },
+      {
+        "domain": "developer.mozilla.org",
+        "category": "primary"
+      },
+      {
+        "domain": "learn.microsoft.com",
+        "category": "primary"
+      },
+      {
+        "domain": "docs.github.com",
+        "category": "primary"
+      },
+      {
+        "domain": "w3.org",
+        "category": "standards"
+      },
+      {
+        "domain": "ietf.org",
+        "category": "standards"
+      }
+    ]
+  },
+  "fetch": {
+    "timeout_seconds": 8,
+    "max_redirects": 4,
+    "max_bytes": 1048576,
+    "allowed_content_types": [
+      "text/html",
+      "text/plain",
+      "application/xhtml+xml"
+    ]
+  },
+  "freshness": {
+    "default_ttl_days": 30,
+    "temporal_ttl_days": 1
+  }
+}

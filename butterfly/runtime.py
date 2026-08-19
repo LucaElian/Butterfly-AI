@@ -10,6 +10,8 @@ from typing import Any
 
 from .config import ROOT
 from .epistemic.engine import EpistemicEngine
+from .knowledge import KnowledgeStore, TEMPORAL_RE, answer_knowledge_query
+from .tool_router import determine_tool_route
 
 
 getcontext().prec = 28
@@ -228,7 +230,7 @@ def parse_explicit_unknown(prompt: str) -> RuntimeResponse | None:
         low,
     )
     missing = re.search(
-        r"\b(nunca dije|no te dije|no te conte|nunca te conte|"
+        r"\b(nunca dije|no te dije|nunca te dije|no te conte|nunca te conte|"
         r"no conte|no mencione|nunca mencione|no te mencione)\b",
         low,
     )
@@ -252,6 +254,41 @@ def parse_explicit_unknown(prompt: str) -> RuntimeResponse | None:
         },
     )
 
+def parse_knowledge_request(prompt: str) -> dict[str, str] | None:
+    raw = prompt.strip()
+    if not raw:
+        return None
+
+    manual_search = re.match(r"^/(?:search|buscar|investigar)\s+(.+)$", raw, flags=re.I)
+    if manual_search:
+        return {"query": manual_search.group(1).strip(), "mode": "web", "trigger": "manual_search"}
+
+    manual_memory = re.match(r"^/(?:memory|memoria|recuerdo)\s+(.+)$", raw, flags=re.I)
+    if manual_memory:
+        return {"query": manual_memory.group(1).strip(), "mode": "memory", "trigger": "manual_memory"}
+
+    low = _normalized(raw)
+    freshness = re.search(
+        r"\b(actualmente|hoy|ahora|reciente|ultima version|version actual|version mas nueva|latest)\b",
+        low,
+    )
+    question = re.search(r"\b(cual|que|quien|cuando|donde|cuanto|como)\b", low)
+    if freshness and question:
+        return {"query": raw, "mode": "web", "trigger": "freshness"}
+
+    memory = re.search(r"\b(recordame|que vimos|que encontraste antes|que encontramos|memoria|guardado)\b", low)
+    if memory:
+        return {"query": raw, "mode": "memory", "trigger": "memory"}
+
+    explicit_search = re.match(
+        r"^\s*(?:busca(?:me)?|investiga|averigua|consulta)\s+(?:sobre\s+)?(.+)$",
+        raw,
+        flags=re.I,
+    )
+    if explicit_search:
+        return {"query": explicit_search.group(1).strip(), "mode": "web", "trigger": "explicit_search"}
+
+    return None
 
 def route_deterministic(prompt: str) -> RuntimeResponse | None:
     arithmetic = parse_arithmetic(prompt)
@@ -331,6 +368,30 @@ class ButterflyRuntime:
         deterministic = route_deterministic(prompt)
         if deterministic is not None:
             return deterministic
+
+        knowledge_request = parse_knowledge_request(prompt)
+        if knowledge_request is not None:
+            result = answer_knowledge_query(
+                knowledge_request["query"],
+                mode=knowledge_request["mode"],
+            )
+            metadata = dict(result)
+            metadata["capability"] = result["route"]
+            metadata["trigger"] = knowledge_request["trigger"]
+            return RuntimeResponse(result["answer"], result["route"], False, metadata)
+
+        knowledge_store = KnowledgeStore()
+        memory_hits = knowledge_store.search(prompt, limit=1, require_fresh=bool(TEMPORAL_RE.search(prompt)))
+        tool_route = determine_tool_route(prompt, memory_available=bool(memory_hits))
+        if tool_route.route in {"SEARCH", "MEMORY"}:
+            mode = "web" if tool_route.route == "SEARCH" else "memory"
+            result = answer_knowledge_query(prompt, mode=mode, store=knowledge_store)
+            metadata = dict(result)
+            metadata["capability"] = result["route"]
+            metadata["trigger"] = tool_route.reason
+            metadata["tool_route"] = tool_route.to_dict()
+            return RuntimeResponse(result["answer"], result["route"], False, metadata)
+
         return self.neural_respond(prompt, history, **generation_kwargs)
 
 
@@ -342,5 +403,8 @@ def runtime_fingerprint_payload() -> dict[str, Any]:
         "parse_arithmetic_truth_claim": inspect.getsource(parse_arithmetic_truth_claim),
         "parse_explicit_unknown": inspect.getsource(parse_explicit_unknown),
         "route_deterministic": inspect.getsource(route_deterministic),
+        "determine_tool_route": inspect.getsource(determine_tool_route),
+        "parse_knowledge_request": inspect.getsource(parse_knowledge_request),
+        "answer_knowledge_query": inspect.getsource(answer_knowledge_query),
         "runtime_respond": inspect.getsource(ButterflyRuntime.respond),
     }

@@ -4,6 +4,8 @@ from butterfly.learning.teacher import (
     TeacherTarget,
     install_teacher_lessons,
     load_teacher_config,
+    ollama_health,
+    parse_ollama_version,
     parse_teacher_lessons,
     select_teacher_targets,
 )
@@ -26,6 +28,73 @@ def _fake_response(prompt, cfg):
             },
         ]
     })
+
+
+
+def test_ollama_health_detects_update_and_runs_linux_updater():
+    calls = []
+
+    report = ollama_health(
+        {"model": "qwen2.5:3b"},
+        platform_name="linux",
+        auto_update=True,
+        local_version_func=lambda timeout: "0.1.0" if not calls else "0.2.0",
+        server_version_func=lambda base_url, timeout: "0.1.0" if not calls else "0.2.0",
+        latest_version_func=lambda url, timeout: "0.2.0",
+        model_available_func=lambda base_url, model, timeout: True,
+        update_func=lambda platform_name, timeout: calls.append((platform_name, timeout)) or {"attempted": True, "ok": True},
+    )
+
+    assert calls
+    assert report["update_report"]["ok"] is True
+    assert report["update_available"] is False
+    assert report["ready"] is True
+
+
+
+def test_ollama_health_pulls_missing_model_when_server_is_ready():
+    calls = []
+    availability = [False, True]
+
+    report = ollama_health(
+        {"model": "qwen2.5:3b", "ollama": {"version_check": {"auto_pull_model": True}}},
+        platform_name="windows",
+        auto_update=False,
+        local_version_func=lambda timeout: "0.32.14",
+        server_version_func=lambda base_url, timeout: "0.32.14",
+        latest_version_func=lambda url, timeout: "0.32.14",
+        model_available_func=lambda base_url, model, timeout: availability.pop(0),
+        pull_model_func=lambda model, timeout: calls.append((model, timeout)) or {"attempted": True, "ok": True},
+    )
+
+    assert calls and calls[0][0] == "qwen2.5:3b"
+    assert report["pull_report"]["ok"] is True
+    assert report["model_available"] is True
+    assert report["ready"] is True
+
+
+def test_ollama_health_windows_warns_without_auto_installing():
+    calls = []
+
+    report = ollama_health(
+        {"model": "qwen2.5:3b"},
+        platform_name="windows",
+        auto_update=True,
+        local_version_func=lambda timeout: "0.1.0",
+        server_version_func=lambda base_url, timeout: "0.1.0",
+        latest_version_func=lambda url, timeout: "0.2.0",
+        model_available_func=lambda base_url, model, timeout: True,
+        update_func=lambda *_: calls.append(True) or {"attempted": True, "ok": True},
+    )
+
+    assert calls == []
+    assert report["update_available"] is True
+    assert any("restart" in warning.lower() or "installer" in warning.lower() for warning in report["warnings"])
+
+
+def test_parse_ollama_version_accepts_cli_and_tags():
+    assert parse_ollama_version("ollama version is 0.32.13") == "0.32.13"
+    assert parse_ollama_version("v0.32.13") == "0.32.13"
 
 
 def test_teacher_config_defaults_to_free_local_ollama():
@@ -284,3 +353,30 @@ def test_teacher_lessons_retry_when_two_step_rows_are_invalid(tmp_path):
     assert len(report["added"]) == 1
     assert "guardar un archivo" in report["added"][0]["task"]
 
+
+def test_teacher_prompt_consumes_only_verified_research_packets():
+    import pytest
+
+    from butterfly.learning.research import ResearchClaim, ResearchPacket
+    from butterfly.learning.teacher import research_packet_teacher_prompt
+
+    packet = ResearchPacket(
+        id="research-test",
+        query="Redis",
+        curriculum_node="programming.redis",
+        dynamic_family="redis",
+        created_at="2026-01-01T00:00:00+00:00",
+        claims=[ResearchClaim(text="Redis guarda datos en memoria.")],
+        status="VERIFIED",
+        confidence=0.9,
+    )
+
+    prompt = research_packet_teacher_prompt(packet, 2)
+
+    assert "exclusivamente" in prompt
+    assert "Redis guarda datos en memoria" in prompt
+    assert "No agregues conocimiento factual externo" in prompt
+
+    packet.status = "INSUFFICIENT_EVIDENCE"
+    with pytest.raises(ValueError):
+        research_packet_teacher_prompt(packet, 2)

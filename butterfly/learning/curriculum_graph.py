@@ -237,7 +237,7 @@ def record_attempt(
     row["last_studied_at"] = attempt["at"]
 
     failures = dict(row.get("strategy_failures") or {})
-    if outcome in {"rejected", "no_progress", "regressed"}:
+    if outcome in _FAILURE_OUTCOMES:
         failures[str(strategy_id)] = int(failures.get(str(strategy_id), 0)) + 1
     elif outcome in {"improved", "mastered", "accepted"}:
         failures[str(strategy_id)] = 0
@@ -274,6 +274,34 @@ def mark_material(node_id: str, status: str) -> None:
     save_json(STATE_PATH, state)
 
 
+
+_FAILURE_OUTCOMES = {"rejected", "no_progress", "regressed", "unsafe_subject_gain"}
+
+
+def _node_rotation_state(row: dict[str, Any], settings: dict[str, Any]) -> dict[str, Any]:
+    cfg = settings.get("node_rotation") if isinstance(settings.get("node_rotation"), dict) else {}
+    if not bool(cfg.get("enabled", True)):
+        return {"penalty": 0.0, "cooldown": False, "recent_failures": 0, "recent_attempts": 0}
+    attempts = list(row.get("attempts") or [])
+    window = max(1, int(cfg.get("recent_window", 6)))
+    recent = attempts[-window:]
+    recent_failures = sum(1 for attempt in recent if str(attempt.get("outcome")) in _FAILURE_OUTCOMES)
+    unsafe_gains = sum(1 for attempt in recent if str(attempt.get("outcome")) == "unsafe_subject_gain")
+    cooldown_after = max(1, int(cfg.get("cooldown_after_recent_failures", 3)))
+    cooldown = recent_failures >= cooldown_after
+    penalty = (
+        float(cfg.get("failure_penalty", 0.08)) * recent_failures
+        + float(cfg.get("unsafe_gain_penalty", 0.04)) * unsafe_gains
+    )
+    if cooldown:
+        penalty += float(cfg.get("cooldown_penalty", 0.35))
+    return {
+        "penalty": max(0.0, float(penalty)),
+        "cooldown": bool(cooldown),
+        "recent_failures": int(recent_failures),
+        "recent_attempts": len(recent),
+    }
+
 def choose_next(*, require_material: bool = False, limit: int = 10) -> list[dict[str, Any]]:
     state, seed = load_graph()
     settings = load_settings()
@@ -295,11 +323,13 @@ def choose_next(*, require_material: bool = False, limit: int = 10) -> list[dict
             sum(_mastery(state, parent) for parent in prereqs) / len(prereqs)
             if prereqs else 1.0
         )
+        rotation = _node_rotation_state(row, settings)
         score = (
             float(settings.get("weakness_weight", 0.55)) * weakness
             + float(settings.get("novelty_weight", 0.20)) * novelty
             + float(settings.get("prerequisite_weight", 0.25)) * prereq_score
             - 0.03 * stage_rank.get(spec.get("stage"), 4)
+            - float(rotation["penalty"])
         )
         scored.append({
             "id": node_id,
@@ -310,6 +340,8 @@ def choose_next(*, require_material: bool = False, limit: int = 10) -> list[dict
             "material_status": row.get("material_status"),
             "attempts": len(row.get("attempts") or []),
             "priority": score,
+            "rotation_cooldown": bool(rotation["cooldown"]),
+            "recent_failed_attempts": int(rotation["recent_failures"]),
         })
     scored.sort(key=lambda item: (-item["priority"], item["stage"], item["id"]))
     return scored[:int(limit)]

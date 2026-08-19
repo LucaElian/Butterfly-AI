@@ -1,8 +1,10 @@
 @echo off
 setlocal EnableExtensions
+chcp 65001 >nul
 cd /d "%~dp0"
-if not exist ".butterfly" mkdir ".butterfly"
-type nul > ".butterfly\STOP_AUTONOMY"
-echo Stop requested.
-echo Butterfly terminara de forma segura apenas llegue al proximo punto seguro.
+set "PY=.venv\Scripts\python.exe"
+if not exist "%PY%" set "PY=python"
+"%PY%" -m butterfly stop-autonomy
+set "ERR=%ERRORLEVEL%"
 pause
+exit /b %ERR%

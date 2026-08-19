@@ -172,6 +172,9 @@ def test_autonomy_zero_budget_means_user_stoppable_unlimited_session():
     assert cfg["max_minutes_per_session"] == 0
     assert cfg["stop_after_active_promotion"] is False
     assert cfg["lifelong_learning"]["research_engine_enabled"] is False
+    rotation = load_lifelong_config()["curriculum"]["node_rotation"]
+    assert rotation["enabled"] is True
+    assert rotation["cooldown_after_recent_failures"] >= 2
 
 
 def test_lifelong_mode_requires_fresh_acceptance_even_if_fixed_focus_improves():

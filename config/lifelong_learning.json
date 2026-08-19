@@ -48,7 +48,16 @@
         "focus_repeat_delta": 1,
         "lr_scale": 0.5
       }
-    ]
+    ],
+    "node_rotation": {
+      "enabled": true,
+      "recent_window": 6,
+      "cooldown_after_recent_failures": 3,
+      "failure_penalty": 0.08,
+      "unsafe_gain_penalty": 0.04,
+      "cooldown_penalty": 0.35,
+      "policy": "Repeated rejected or unsafe subject-gain attempts lower a node priority so Autonomy rotates to other verified material instead of looping on one wall."
+    }
   },
   "research": {
     "enabled": false,
@@ -59,7 +68,14 @@
       "primary_official_documentation",
       "standards_and_specifications",
       "high_quality_secondary_sources"
-    ]
+    ],
+    "limits": {
+      "max_research_targets": 1,
+      "max_search_queries_per_target": 3,
+      "max_fetched_pages": 5,
+      "max_chars_per_page": 5000,
+      "timeout_seconds": 8
+    }
   },
   "material_bindings": {
     "computing.files": {

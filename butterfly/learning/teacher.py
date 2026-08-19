@@ -4,7 +4,9 @@ from dataclasses import dataclass
 from pathlib import Path
 import hashlib
 import json
+import platform
 import re
+import subprocess
 import urllib.error
 import urllib.request
 from typing import Any, Callable
@@ -32,6 +34,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "ollama": {
         "base_url": "http://127.0.0.1:11434",
         "timeout_seconds": 120,
+        "version_check": {
+            "enabled": True,
+            "latest_url": "https://api.github.com/repos/ollama/ollama/releases/latest",
+            "timeout_seconds": 6,
+            "auto_update": True,
+            "auto_update_platforms": ["linux"],
+            "auto_pull_model": True,
+        },
     },
 }
 
@@ -90,6 +100,213 @@ def load_teacher_config(path: Path | None = None) -> dict[str, Any]:
     cfg["temperature"] = max(0.0, min(1.0, float(cfg.get("temperature", 0.35))))
     return cfg
 
+
+
+def parse_ollama_version(value: str) -> str | None:
+    match = re.search(r"(?:v)?(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9_.-]+)?)", str(value or ""))
+    return match.group(1) if match else None
+
+
+def _version_key(value: str | None) -> tuple[int, ...]:
+    if not value:
+        return ()
+    version = str(value).split("+", 1)[0].split("-", 1)[0]
+    parts: list[int] = []
+    for raw in version.split("."):
+        try:
+            parts.append(int(raw))
+        except ValueError:
+            parts.append(0)
+    return tuple(parts)
+
+
+def _fetch_latest_ollama_version(url: str, timeout: float) -> str | None:
+    request = urllib.request.Request(str(url), headers={"Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    if not isinstance(payload, dict):
+        return None
+    return parse_ollama_version(str(payload.get("tag_name") or payload.get("name") or ""))
+
+
+def _local_ollama_version(timeout: float) -> str | None:
+    try:
+        result = subprocess.run(
+            ["ollama", "--version"],
+            capture_output=True,
+            text=True,
+            timeout=max(2.0, float(timeout)),
+            check=False,
+        )
+    except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
+        return None
+    return parse_ollama_version((result.stdout or "") + "\n" + (result.stderr or ""))
+
+
+def _ollama_json(base_url: str, endpoint: str, timeout: float) -> dict[str, Any] | None:
+    request = urllib.request.Request(str(base_url).rstrip("/") + endpoint, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (OSError, urllib.error.URLError, json.JSONDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _server_ollama_version(base_url: str, timeout: float) -> str | None:
+    payload = _ollama_json(base_url, "/api/version", timeout)
+    return parse_ollama_version(str((payload or {}).get("version") or ""))
+
+
+def _ollama_model_available(base_url: str, model: str, timeout: float) -> bool | None:
+    payload = _ollama_json(base_url, "/api/tags", timeout)
+    if payload is None:
+        return None
+    names = {str(row.get("name") or "") for row in payload.get("models") or [] if isinstance(row, dict)}
+    requested = str(model)
+    return requested in names or requested.split(":", 1)[0] in {name.split(":", 1)[0] for name in names}
+
+
+def _update_ollama(platform_name: str, timeout: float) -> dict[str, Any]:
+    system = str(platform_name).lower()
+    if system != "linux":
+        return {
+            "attempted": False,
+            "ok": False,
+            "reason": "Ollama updates on Windows/macOS are app-managed; restart Ollama or run the official installer.",
+        }
+    try:
+        result = subprocess.run(
+            ["sh", "-c", "curl -fsSL https://ollama.com/install.sh | sh"],
+            capture_output=True,
+            text=True,
+            timeout=max(60.0, float(timeout)),
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"attempted": True, "ok": False, "reason": f"{type(exc).__name__}: {exc}"}
+    return {
+        "attempted": True,
+        "ok": result.returncode == 0,
+        "returncode": result.returncode,
+        "reason": (result.stderr or result.stdout or "").strip()[-600:],
+    }
+
+
+
+def _pull_ollama_model(model: str, timeout: float) -> dict[str, Any]:
+    try:
+        result = subprocess.run(
+            ["ollama", "pull", str(model)],
+            capture_output=True,
+            text=True,
+            timeout=max(60.0, float(timeout)),
+            check=False,
+        )
+    except (FileNotFoundError, OSError, subprocess.TimeoutExpired) as exc:
+        return {"attempted": True, "ok": False, "reason": f"{type(exc).__name__}: {exc}"}
+    return {
+        "attempted": True,
+        "ok": result.returncode == 0,
+        "returncode": result.returncode,
+        "reason": (result.stderr or result.stdout or "").strip()[-600:],
+    }
+
+def ollama_health(
+    cfg: dict[str, Any] | None = None,
+    *,
+    auto_update: bool | None = None,
+    latest_version_func: Callable[[str, float], str | None] | None = None,
+    local_version_func: Callable[[float], str | None] | None = None,
+    server_version_func: Callable[[str, float], str | None] | None = None,
+    model_available_func: Callable[[str, str, float], bool | None] | None = None,
+    update_func: Callable[[str, float], dict[str, Any]] | None = None,
+    pull_model_func: Callable[[str, float], dict[str, Any]] | None = None,
+    platform_name: str | None = None,
+) -> dict[str, Any]:
+    cfg = _deep_merge(load_teacher_config(), cfg or {})
+    ollama_cfg = cfg.get("ollama") if isinstance(cfg.get("ollama"), dict) else {}
+    version_cfg = ollama_cfg.get("version_check") if isinstance(ollama_cfg.get("version_check"), dict) else {}
+    base_url = str(ollama_cfg.get("base_url") or DEFAULT_CONFIG["ollama"]["base_url"]).rstrip("/")
+    timeout = float(version_cfg.get("timeout_seconds") or 6)
+    model = str(cfg.get("model") or DEFAULT_CONFIG["model"])
+    latest_url = str(version_cfg.get("latest_url") or DEFAULT_CONFIG["ollama"]["version_check"]["latest_url"])
+    platform_value = str(platform_name or platform.system()).lower()
+
+    local_version_func = local_version_func or _local_ollama_version
+    server_version_func = server_version_func or _server_ollama_version
+    model_available_func = model_available_func or _ollama_model_available
+    latest_version_func = latest_version_func or _fetch_latest_ollama_version
+    update_func = update_func or _update_ollama
+    pull_model_func = pull_model_func or _pull_ollama_model
+
+    local_version = local_version_func(timeout)
+    server_version = server_version_func(base_url, timeout)
+    model_available = model_available_func(base_url, model, timeout) if server_version else None
+    latest_version = None
+    latest_error = None
+    try:
+        latest_version = latest_version_func(latest_url, timeout)
+    except Exception as exc:  # Version checks are advisory; lesson generation can still continue.
+        latest_error = f"{type(exc).__name__}: {exc}"
+
+    installed_version = server_version or local_version
+    update_available = None
+    if installed_version and latest_version:
+        update_available = _version_key(installed_version) < _version_key(latest_version)
+
+    if auto_update is None:
+        auto_update = bool(version_cfg.get("auto_update", False))
+    allowed_platforms = {str(item).lower() for item in version_cfg.get("auto_update_platforms") or []}
+    update_report = None
+    pull_report = None
+    if update_available and auto_update and platform_value in allowed_platforms:
+        update_report = update_func(platform_value, 300.0)
+        if update_report.get("ok"):
+            local_version = local_version_func(timeout)
+            server_version = server_version_func(base_url, timeout)
+            installed_version = server_version or local_version
+            update_available = bool(latest_version and _version_key(installed_version) < _version_key(latest_version))
+
+    if server_version and model_available is False and bool(version_cfg.get("auto_pull_model", True)):
+        pull_report = pull_model_func(model, float(ollama_cfg.get("timeout_seconds") or 120))
+        if pull_report.get("ok"):
+            model_available = model_available_func(base_url, model, timeout)
+
+    warnings: list[str] = []
+    if not local_version:
+        warnings.append("ollama command not found in PATH")
+    if not server_version:
+        warnings.append(f"Ollama server is not reachable at {base_url}")
+    if model_available is False:
+        warnings.append(f"Ollama model {model} is not installed; run `ollama pull {model}`")
+    if update_available:
+        if platform_value == "windows":
+            warnings.append("Ollama update available; restart the Ollama app or run the official Windows installer.")
+        else:
+            warnings.append("Ollama update available.")
+    if latest_error:
+        warnings.append(f"Could not check latest Ollama version: {latest_error}")
+
+    ready = bool(server_version and model_available is not False)
+    return {
+        "provider": "ollama",
+        "model": model,
+        "base_url": base_url,
+        "platform": platform_value,
+        "local_version": local_version,
+        "server_version": server_version,
+        "latest_version": latest_version,
+        "update_available": update_available,
+        "auto_update": bool(auto_update),
+        "update_report": update_report,
+        "auto_pull_model": bool(version_cfg.get("auto_pull_model", True)),
+        "pull_report": pull_report,
+        "server_reachable": bool(server_version),
+        "model_available": model_available,
+        "ready": ready,
+        "warnings": warnings,
+    }
 
 def _seed_titles() -> dict[str, str]:
     return {str(row["id"]): str(row.get("title") or row["id"]) for row in load_seed().get("nodes") or []}
@@ -200,7 +417,7 @@ def _ollama_generate(prompt: str, cfg: dict[str, Any]) -> str:
     except urllib.error.URLError as exc:
         raise RuntimeError(
             "Ollama is not reachable. Open Ollama, run `ollama pull "
-            f"{model}`, then run TEACHER_LESSONS.bat again."
+            f"{model}`, then run `python -m butterfly teacher-lessons` again."
         ) from exc
     text = payload.get("response") if isinstance(payload, dict) else None
     if not isinstance(text, str) or not text.strip():
@@ -221,6 +438,28 @@ def _extract_json(text: str) -> Any:
         return json.loads(match.group(1))
 
 
+
+def research_packet_teacher_prompt(packet: Any, count: int) -> str:
+    data = packet.to_dict() if hasattr(packet, "to_dict") else dict(packet)
+    if data.get("status") != "VERIFIED":
+        raise ValueError("Teacher can only consume VERIFIED ResearchPackets.")
+    claims = [str(item.get("text") or "").strip() for item in data.get("claims") or [] if item.get("text")]
+    if not claims:
+        raise ValueError("Verified ResearchPacket has no claims to teach.")
+    claim_text = "\n".join(f"- {claim}" for claim in claims[:8])
+    return (
+        "Genera material de practica para ButterflyAI exclusivamente a partir de "
+        "estas claims verificadas. No agregues conocimiento factual externo. "
+        "No copies preguntas de benchmark. Responde SOLO JSON valido, sin markdown.\n"
+        "Formato: {\"lessons\":[{\"task\":str,\"lesson\":str,\"result\":str}]}\n"
+        f"Cantidad: {int(count)}\n"
+        f"curriculum_node fijo: {data.get('curriculum_node')}\n"
+        f"dynamic_family fijo: {data.get('dynamic_family')}\n"
+        f"ResearchPacket: {data.get('id')}\n"
+        "Claims verificadas:\n"
+        f"{claim_text}\n"
+        "Cada lesson y result debe apoyarse solo en esas claims."
+    )
 def parse_teacher_lessons(text: str, target: TeacherTarget, *, max_lesson_chars: int = 720) -> list[dict[str, str]]:
     payload = _extract_json(text)
     items = payload.get("lessons") if isinstance(payload, dict) else payload
@@ -374,6 +613,7 @@ def install_teacher_lessons(
     cfg: dict[str, Any] | None = None,
     request_func: Callable[[str, dict[str, Any]], str] | None = None,
     mark_material_func: Callable[[str, str], None] | None = mark_material,
+    health_func: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     cfg = _deep_merge(load_teacher_config(), cfg or {})
     if not cfg.get("enabled", True):
@@ -399,6 +639,15 @@ def install_teacher_lessons(
             "added": [],
             "skipped": [],
         }
+
+    health_report = None
+    version_cfg = ((cfg.get("ollama") or {}).get("version_check") or {})
+    if request_func is None and bool(version_cfg.get("enabled", True)):
+        health_report = (health_func or ollama_health)(cfg, auto_update=bool(version_cfg.get("auto_update", False)))
+        if not bool(health_report.get("server_reachable")):
+            raise RuntimeError("Ollama is not reachable. Open or start Ollama, then run TEACHER_LESSONS again. " + "; ".join(health_report.get("warnings") or []))
+        if health_report.get("model_available") is False:
+            raise RuntimeError(f"Ollama model {cfg.get('model')} is not installed. Run ollama pull {cfg.get('model')} and retry.")
 
     store = store or MemoryStore()
     existing = _existing_teacher_signatures(store)
@@ -472,6 +721,5 @@ def install_teacher_lessons(
         "targets": [target.__dict__ for target in targets],
         "added": added,
         "skipped": skipped,
+        "ollama_health": health_report,
     }
-
-

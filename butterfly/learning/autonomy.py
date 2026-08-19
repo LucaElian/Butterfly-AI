@@ -26,6 +26,9 @@ from .lifelong_bridge import (
     curriculum_lessons, enrich_legacy_lesson, focus_target_for_lesson,
     lesson_attempt_key, record_block_outcome, research_needed, strict_dynamic_diagnostic,
 )
+from .research import (
+    ResearchPacket, install_verified_research_packet, research_enabled, run_research_cycle,
+)
 
 
 CONFIG_PATH = ROOT / "config" / "autonomy_learning.json"
@@ -1242,6 +1245,7 @@ def run_autonomy(
     attempted: set[str] = set()
     teacher_material_attempted: set[str] = set()
     teacher_material_reports: list[dict[str, Any]] = []
+    research_reports: list[dict[str, Any]] = []
     blocks: list[dict[str, Any]] = []
     stop_reason = "completed"
 
@@ -1385,13 +1389,32 @@ def run_autonomy(
                 print_plan(snapshot)
                 lesson = choose_lifelong_lesson(snapshot, attempted, prefer_curriculum=(block_index % 2 == 0))
                 if lesson is None:
-                    if research_needed():
+                    needs_research = research_needed()
+                    if needs_research and research_enabled():
+                        research_report = run_research_cycle()
+                        research_reports.append(research_report)
+                        packet_data = research_report.get("packet") if isinstance(research_report, dict) else None
+                        if isinstance(packet_data, dict) and packet_data.get("status") == "VERIFIED":
+                            install_report = install_verified_research_packet(ResearchPacket.from_dict(packet_data))
+                            research_report["install_report"] = install_report
+                            print(
+                                "ResearchPacket VERIFIED; installed verified material "
+                                f"({len(install_report.get('added') or [])} claim(s))."
+                            )
+                            block_index -= 1
+                            continue
+                        stop_reason = "research_required"
+                        status = research_report.get("status") if isinstance(research_report, dict) else "unknown"
+                        print(f"ResearchPacket did not become training material: {status}.")
+                        print("No raw web text was trained; verified research is still required.")
+                        break
+                    if needs_research:
                         teacher_report = _install_local_teacher_material(snapshot, teacher_material_attempted)
                         if teacher_report is not None:
                             teacher_material_reports.append(teacher_report)
                             block_index -= 1
                             continue
-                    stop_reason = "research_required" if research_needed() else "curriculum_exhausted"
+                    stop_reason = "research_required" if needs_research else "curriculum_exhausted"
                     print(
                         "No safe internal lesson remains. "
                         + ("External verified research is the next dependency." if stop_reason == "research_required" else "Current curriculum is exhausted.")
@@ -1510,6 +1533,7 @@ def run_autonomy(
         "max_minutes": max_minutes,
         "blocks": blocks,
         "teacher_material": teacher_material_reports,
+        "research": research_reports,
         "initial_snapshot": first_snapshot,
         "initial_lifelong": first_lifelong,
         "final_snapshot": final_snapshot,

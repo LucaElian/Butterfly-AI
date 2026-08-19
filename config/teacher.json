@@ -13,7 +13,18 @@
   },
   "ollama": {
     "base_url": "http://127.0.0.1:11434",
-    "timeout_seconds": 120
+    "timeout_seconds": 120,
+    "version_check": {
+      "enabled": true,
+      "latest_url": "https://api.github.com/repos/ollama/ollama/releases/latest",
+      "timeout_seconds": 6,
+      "auto_update": true,
+      "auto_update_platforms": [
+        "linux"
+      ],
+      "policy": "Teacher checks Ollama reachability, model availability and latest release before generation. Missing local models are pulled automatically when Ollama is reachable. Linux runners may update by re-running the official install script; Windows updates stay app-managed and require restart/reinstall.",
+      "auto_pull_model": true
+    }
   },
   "notes": "Free local teacher. It generates small verified practice packets for Autonomy; no API keys or paid providers are used."
 }

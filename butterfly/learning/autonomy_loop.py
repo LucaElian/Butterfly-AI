@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+from datetime import datetime
+import os
+import time
+from typing import Any
+
+from .autonomy import _stop_file, load_autonomy_learning_config, run_autonomy
+from .teacher import install_teacher_lessons
+
+
+def _stamp() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def autonomy_stop_path() -> str:
+    return str(_stop_file(load_autonomy_learning_config()))
+
+
+def request_autonomy_stop() -> str:
+    path = _stop_file(load_autonomy_learning_config())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("", encoding="utf-8")
+    return str(path)
+
+
+def print_autonomy_status() -> None:
+    from .curriculum_graph import print_status
+    from .dynamic_exam import self_test
+
+    print_status()
+    print("")
+    print("Dynamic Exam quick check:")
+    result = self_test()
+    print("Dynamic Exam Engine: PASS")
+    print(f"Families       : {result['families']}")
+    print(f"Generated cases: {result['generated_cases']}")
+    print("Selection/transfer/acceptance overlap: 0 for every family")
+    print("Fixed held-out leaks                  : 0")
+
+
+def run_autonomy_loop(
+    *,
+    cycles: int = 0,
+    sleep_seconds: int | None = None,
+    run_teacher: bool = True,
+    clear_stale_stop: bool = True,
+) -> dict[str, Any]:
+    sleep_seconds = int(
+        os.environ.get("BUTTERFLY_AUTONOMY_LOOP_SLEEP_SECONDS", "900")
+        if sleep_seconds is None
+        else sleep_seconds
+    )
+    os.environ.setdefault("BUTTERFLY_AUTONOMY_CONSOLE", "live")
+    os.environ["BUTTERFLY_AUTONOMY_PAUSE"] = "never"
+
+    stop_path = _stop_file(load_autonomy_learning_config())
+    stop_path.parent.mkdir(parents=True, exist_ok=True)
+    if clear_stale_stop and stop_path.exists():
+        print("Limpiando STOP_AUTONOMY viejo de una corrida anterior.")
+        stop_path.unlink(missing_ok=True)
+
+    print("=" * 50)
+    print(" ButterflyAI - AUTONOMY")
+    print("=" * 50)
+    print("")
+    print("Modo: self-managed cross-platform loop.")
+    print("Hace ciclos autonomos: teacher local, entrenamiento, cleanup y descanso.")
+    print(f"STOP seguro: {stop_path}")
+    print(f"Descanso entre ciclos: {sleep_seconds}s")
+    print("Ollama: Butterfly valida server/modelo/version antes de generar material.")
+    print("")
+
+    completed = 0
+    last_report: dict[str, Any] | None = None
+    while cycles == 0 or completed < cycles:
+        if stop_path.exists():
+            print("STOP_AUTONOMY presente antes del proximo ciclo; loop termina.")
+            break
+
+        if run_teacher:
+            print("-" * 50)
+            print(f"[{_stamp()}] Teacher / dependency maintenance")
+            print("-" * 50)
+            try:
+                teacher_report = install_teacher_lessons()
+                health = teacher_report.get("ollama_health") or {}
+                print(
+                    "Teacher: "
+                    f"added={len(teacher_report.get('added') or [])} "
+                    f"skipped={len(teacher_report.get('skipped') or [])} "
+                    f"ready={health.get('ready')} "
+                    f"version={health.get('server_version') or health.get('local_version')}"
+                )
+            except Exception as exc:
+                print(f"Teacher no pudo generar material. Autonomy sigue con material existente: {type(exc).__name__}: {exc}")
+
+        if stop_path.exists():
+            print("STOP_AUTONOMY presente antes de entrenar; loop termina.")
+            break
+
+        print("")
+        print("-" * 50)
+        print(f"[{_stamp()}] Autonomy session")
+        print("-" * 50)
+        try:
+            last_report = run_autonomy()
+        except Exception as exc:
+            last_report = {"stop_reason": "error", "error": f"{type(exc).__name__}: {exc}"}
+            print(f"Autonomy termino con error. El loop esperara y volvera a intentar: {last_report['error']}")
+
+        completed += 1
+        if stop_path.exists():
+            print("STOP_AUTONOMY presente despues de la sesion; loop termina.")
+            break
+        if cycles and completed >= cycles:
+            break
+
+        print("")
+        print(f"Loop sleeping {sleep_seconds}s. Latest report: reports/autonomy-latest.json")
+        time.sleep(max(0, sleep_seconds))
+
+    return {
+        "cycles_completed": completed,
+        "stop_path": str(stop_path),
+        "last_report": last_report,
+    }

@@ -17,6 +17,7 @@ from .curriculum_graph import (
     record_assessment,
     record_attempt,
     summary as curriculum_summary,
+    _node_rotation_state,
 )
 from .dynamic_exam import dynamic_suite_id, evaluate_bank, generate_bank
 
@@ -211,13 +212,14 @@ def curriculum_lessons(
         gap = max(0.0, target - mastery)
         if gap <= 0:
             continue
+        rotation = _node_rotation_state(row, cfg.get("curriculum") or {})
         rows.append({
             "capability": f"lifelong:{node_id}",
             "metric": "dynamic_mastery",
             "score": mastery,
             "target": target,
             "gap": gap,
-            "priority": gap + 0.01 / (1 + len(row.get("attempts") or [])),
+            "priority": gap + 0.01 / (1 + len(row.get("attempts") or [])) - float(rotation["penalty"]),
             "recipe": binding["recipe"],
             "implementation": "neural",
             "trainable": True,
@@ -285,11 +287,14 @@ def record_block_outcome(lesson: dict[str, Any], block_record: dict[str, Any]) -
     acceptance = block_record.get("lifelong_acceptance") or {}
     delta = acceptance.get("delta")
     status = str(block_record.get("status") or "unknown")
-    outcome = {
-        "promoted": "accepted",
-        "lab_accepted": "accepted",
-        "rejected": "rejected",
-    }.get(status, status)
+    if status == "rejected" and acceptance.get("passed"):
+        outcome = "unsafe_subject_gain"
+    else:
+        outcome = {
+            "promoted": "accepted",
+            "lab_accepted": "accepted",
+            "rejected": "rejected",
+        }.get(status, status)
     record_attempt(node_id, strategy_id=strategy_id, outcome=outcome, score_delta=delta)
     if status in {"promoted", "lab_accepted"} and acceptance.get("fingerprint"):
         record_assessment(
@@ -302,8 +307,19 @@ def record_block_outcome(lesson: dict[str, Any], block_record: dict[str, Any]) -
 
 
 def research_needed() -> bool:
-    cfg = load_lifelong_config()
-    if bool((cfg.get("research") or {}).get("enabled", False)):
-        return False
-    info = curriculum_summary()
-    return bool(info.get("next_research_targets"))
+    from .research import research_needed as _research_needed
+
+    return _research_needed()
+
+
+def research_enabled() -> bool:
+    from .research import research_enabled as _research_enabled
+
+    return _research_enabled(load_lifelong_config())
+
+
+def run_research_cycle(**kwargs):
+    from .research import run_research_cycle as _run_research_cycle
+
+    kwargs.setdefault("cfg", load_lifelong_config())
+    return _run_research_cycle(**kwargs)

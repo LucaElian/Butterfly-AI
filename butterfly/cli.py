@@ -179,8 +179,78 @@ def command_teacher_lessons(args):
         "planned_lessons": report.get("planned_lessons"),
         "added": len(report.get("added", [])),
         "skipped": len(report.get("skipped", [])),
+        "ollama_health": report.get("ollama_health"),
     }, indent=2, ensure_ascii=False))
 
+
+def command_ollama_health(args):
+    from .learning.teacher import ollama_health
+
+    print(json.dumps(
+        ollama_health(auto_update=args.auto_update),
+        indent=2,
+        ensure_ascii=False,
+    ))
+
+
+def command_research_cycle(args):
+    from .config import CONFIG_DIR, load_json
+    from .learning.research import (
+        ResearchPacket, install_verified_research_packet, run_research_cycle,
+    )
+
+    cfg = load_json(CONFIG_DIR / "lifelong_learning.json", {})
+    if not isinstance(cfg, dict):
+        raise RuntimeError("config/lifelong_learning.json must contain a JSON object.")
+    if args.enable_once:
+        cfg = dict(cfg)
+        research_cfg = dict(cfg.get("research") or {})
+        research_cfg["enabled"] = True
+        cfg["research"] = research_cfg
+    query = " ".join(args.query).strip() if args.query else ""
+    target = None
+    if query or args.curriculum_node or args.dynamic_family:
+        target = {
+            "title": query,
+            "id": args.curriculum_node,
+            "curriculum_node": args.curriculum_node,
+            "dynamic_family": args.dynamic_family,
+        }
+    report = run_research_cycle(cfg=cfg, target=target)
+    packet = report.get("packet") if isinstance(report, dict) else None
+    if args.install_verified and isinstance(packet, dict) and packet.get("status") == "VERIFIED":
+        report["install_report"] = install_verified_research_packet(ResearchPacket.from_dict(packet), allow_ad_hoc=args.ad_hoc)
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+
+def command_knowledge_search(args):
+    from .knowledge import answer_knowledge_query
+
+    report = answer_knowledge_query(
+        " ".join(args.query),
+        mode="memory" if args.memory_only else "web",
+    )
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+
+def command_utility_benchmark(_args):
+    from .utility_benchmark import print_utility_benchmark
+
+    raise SystemExit(print_utility_benchmark())
+def command_utility_smoke(_args):
+    from .utility_smoke import print_utility_smoke
+
+    raise SystemExit(print_utility_smoke())
+def command_cleanup_runtime(_args):
+    from .config import CONFIG_DIR, load_json
+    from .learning.autonomy import prune_runtime_outputs
+
+    cfg = load_json(CONFIG_DIR / "autonomy_learning.json", {})
+    if not isinstance(cfg, dict):
+        raise RuntimeError("config/autonomy_learning.json must contain a JSON object.")
+    removed = prune_runtime_outputs(cfg=cfg)
+    print(json.dumps({
+        "removed": removed,
+        "removed_count": sum(len(paths) for paths in removed.values()),
+    }, indent=2, ensure_ascii=False))
 
 def command_audit(_args):
     from .audit import print_audit
@@ -203,6 +273,31 @@ def command_autonomy(args):
         }, indent=2, ensure_ascii=False))
 
 
+def command_autonomy_loop(args):
+    from .learning.autonomy_loop import run_autonomy_loop
+
+    run_autonomy_loop(
+        cycles=args.cycles,
+        sleep_seconds=args.sleep_seconds,
+        run_teacher=not args.no_teacher,
+    )
+
+
+def command_stop_autonomy(_args):
+    from .learning.autonomy_loop import request_autonomy_stop
+
+    path = request_autonomy_stop()
+    print("Stop requested.")
+    print("Butterfly terminara de forma segura apenas llegue al proximo punto seguro.")
+    print(f"Stop file: {path}")
+
+
+def command_autonomy_status(_args):
+    from .learning.autonomy_loop import print_autonomy_status
+
+    print_autonomy_status()
+
+
 def command_autonomy_plan(_args):
     from .learning.autonomy import capability_snapshot, print_plan
     print_plan(capability_snapshot(force_baseline=False))
@@ -210,13 +305,16 @@ def command_autonomy_plan(_args):
 
 def command_route(args):
     from .runtime import route_deterministic
+    from .tool_router import determine_tool_route
 
-    result = route_deterministic(args.prompt)
+    deterministic = route_deterministic(args.prompt)
+    utility = determine_tool_route(args.prompt)
     payload = {
         "prompt": args.prompt,
-        "route": result.route if result else "neural",
-        "deterministic": bool(result),
-        "answer": result.answer if result else None,
+        "route": deterministic.route if deterministic else utility.route,
+        "deterministic": bool(deterministic),
+        "answer": deterministic.answer if deterministic else None,
+        "utility_route": utility.to_dict(),
     }
     print(json.dumps(payload, indent=2, ensure_ascii=False))
 
@@ -299,6 +397,33 @@ def build_parser():
     sp.add_argument("--dry-run", action="store_true")
     sp.set_defaults(func=command_teacher_lessons)
 
+    sp = sub.add_parser("ollama-health")
+    sp.add_argument("--auto-update", action="store_true")
+    sp.set_defaults(func=command_ollama_health)
+
+    sp = sub.add_parser("research-cycle")
+    sp.add_argument("query", nargs="*")
+    sp.add_argument("--curriculum-node", default=None)
+    sp.add_argument("--dynamic-family", default=None)
+    sp.add_argument("--enable-once", action="store_true")
+    sp.add_argument("--install-verified", action="store_true")
+    sp.add_argument("--ad-hoc", action="store_true")
+    sp.set_defaults(func=command_research_cycle)
+
+    sp = sub.add_parser("knowledge-search")
+    sp.add_argument("query", nargs="+")
+    sp.add_argument("--memory-only", action="store_true")
+    sp.set_defaults(func=command_knowledge_search)
+
+    sp = sub.add_parser("cleanup-runtime")
+    sp.set_defaults(func=command_cleanup_runtime)
+
+    sp = sub.add_parser("utility-benchmark")
+    sp.set_defaults(func=command_utility_benchmark)
+
+    sp = sub.add_parser("utility-smoke")
+    sp.set_defaults(func=command_utility_smoke)
+
     sp = sub.add_parser("audit-hardcodes")
     sp.set_defaults(func=command_audit)
 
@@ -314,6 +439,18 @@ def build_parser():
 
     sp = sub.add_parser("autonomy-plan")
     sp.set_defaults(func=command_autonomy_plan)
+
+    sp = sub.add_parser("autonomy-status")
+    sp.set_defaults(func=command_autonomy_status)
+
+    sp = sub.add_parser("stop-autonomy")
+    sp.set_defaults(func=command_stop_autonomy)
+
+    sp = sub.add_parser("autonomy-loop")
+    sp.add_argument("--cycles", type=int, default=0)
+    sp.add_argument("--sleep-seconds", type=int, default=None)
+    sp.add_argument("--no-teacher", action="store_true")
+    sp.set_defaults(func=command_autonomy_loop)
 
     sp = sub.add_parser("autonomy")
     sp.add_argument("--max-blocks", type=int, default=None)
