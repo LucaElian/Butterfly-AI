@@ -235,6 +235,23 @@ def command_utility_benchmark(_args):
     from .utility_benchmark import print_utility_benchmark
 
     raise SystemExit(print_utility_benchmark())
+
+def command_tool_routing_benchmark(_args):
+    from .tool_routing_benchmark import print_tool_routing_benchmark
+
+    raise SystemExit(print_tool_routing_benchmark())
+
+
+def command_tool_routing_stress(_args):
+    from .tool_routing_stress import print_tool_routing_stress
+
+    raise SystemExit(print_tool_routing_stress())
+
+
+def command_grounded_synthesis_benchmark(_args):
+    from .grounded_synthesis_benchmark import print_grounded_synthesis_benchmark
+
+    raise SystemExit(print_grounded_synthesis_benchmark())
 def command_utility_smoke(_args):
     from .utility_smoke import print_utility_smoke
 
@@ -420,6 +437,15 @@ def build_parser():
 
     sp = sub.add_parser("utility-benchmark")
     sp.set_defaults(func=command_utility_benchmark)
+
+    sp = sub.add_parser("tool-routing-benchmark")
+    sp.set_defaults(func=command_tool_routing_benchmark)
+
+    sp = sub.add_parser("tool-routing-stress")
+    sp.set_defaults(func=command_tool_routing_stress)
+
+    sp = sub.add_parser("grounded-synthesis-benchmark")
+    sp.set_defaults(func=command_grounded_synthesis_benchmark)
 
     sp = sub.add_parser("utility-smoke")
     sp.set_defaults(func=command_utility_smoke)

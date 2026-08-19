@@ -11,6 +11,7 @@ from urllib.parse import unquote, urlparse
 
 from .config import DB_PATH, ensure_dirs, load_json, CONFIG_DIR
 from .search import SecureFetcher, SourceTrustPolicy, SearchProvider, clean_text, search_web
+from .grounded_synthesis import synthesize_grounded_answer
 
 SEARCH_CONFIG_PATH = CONFIG_DIR / "search.json"
 STOPWORDS = {
@@ -362,28 +363,32 @@ def _grounded_from_hits(query: str, hits: list[KnowledgeHit]) -> bool:
     return any(hit.trust >= 0.6 and len(hit.text) >= 80 for hit in hits)
 
 
+def _synthesized_from_hits(query: str, hits: list[KnowledgeHit]):
+    if not _grounded_from_hits(query, hits):
+        return None
+    return synthesize_grounded_answer(query, hits[:5])
+
+
 def _format_grounded_answer(query: str, hits: list[KnowledgeHit], *, searched_web: bool, errors: list[str]) -> str:
-    grounded = _grounded_from_hits(query, hits)
-    if not hits or not grounded:
+    synthesis = _synthesized_from_hits(query, hits)
+    if not hits or synthesis is None or not synthesis.grounded:
         if searched_web:
             return "No encontre informacion suficiente para responder esto con confianza."
         return f"No encontre conocimiento guardado suficiente sobre '{query}'."
 
     lead = "Busque fuentes y arme una respuesta con evidencia" if searched_web else "Encontre conocimiento guardado"
-    lines = [f"{lead} sobre '{query}':", ""]
-    for index, hit in enumerate(hits[:3], start=1):
-        lines.append(f"{index}. {hit.text}")
-    lines.extend(["", "Fuentes:"])
+    lines = [f"{lead} sobre '{query}':", "", synthesis.answer, "", "Fuentes:"]
     used_urls: set[str] = set()
     for hit in hits[:5]:
         if hit.url in used_urls:
             continue
         used_urls.add(hit.url)
         lines.append(f"- {hit.title}: {hit.url}")
+    if synthesis.fallback_used:
+        lines.extend(["", "Nota: respondi solo con las partes soportadas por la evidencia disponible."])
     if errors:
         lines.extend(["", "Aviso: algunas fuentes no pudieron leerse."])
     return "\n".join(lines)
-
 
 def answer_knowledge_query(
     query: str,
@@ -453,6 +458,20 @@ def answer_knowledge_query(
     return _payload(query, mode, searched_web, hits, errors, answer)
 
 
+def _payload_grounded(query: str, hits: list[KnowledgeHit]) -> bool:
+    synthesis = _synthesized_from_hits(query, hits)
+    return bool(synthesis and synthesis.grounded)
+
+
+def _payload_used_chunk_ids(query: str, hits: list[KnowledgeHit]) -> list[int | str]:
+    synthesis = _synthesized_from_hits(query, hits)
+    if synthesis and synthesis.used_chunk_ids:
+        selected = {str(chunk_id) for chunk_id in synthesis.used_chunk_ids}
+        typed_ids = [hit.chunk_id for hit in hits if hit.chunk_id is not None and str(hit.chunk_id) in selected]
+        return typed_ids or list(synthesis.used_chunk_ids)
+    return [hit.chunk_id for hit in hits if hit.chunk_id is not None]
+
+
 def _payload(query: str, mode: str, searched_web: bool, hits: list[KnowledgeHit], errors: list[str], answer: str) -> dict[str, Any]:
     providers = sorted({hit.provider for hit in hits})
     sources = []
@@ -470,8 +489,8 @@ def _payload(query: str, mode: str, searched_web: bool, hits: list[KnowledgeHit]
         "searched_web": searched_web,
         "providers": providers,
         "sources": sources,
-        "used_chunk_ids": [hit.chunk_id for hit in hits if hit.chunk_id is not None],
-        "grounded": _grounded_from_hits(query, hits),
+        "used_chunk_ids": _payload_used_chunk_ids(query, hits),
+        "grounded": _payload_grounded(query, hits),
         "hits": [hit.to_dict() for hit in hits],
         "errors": errors,
     }

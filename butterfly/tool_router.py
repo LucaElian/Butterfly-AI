@@ -1,19 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
 import re
 import unicodedata
-from typing import Any
 
-
-@dataclass
-class ToolRoute:
-    route: str
-    reason: str
-    confidence: float
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+from .tool_decision import ToolDecision, ToolRoute
 
 
 def _strip_accents(text: str) -> str:
@@ -23,6 +13,10 @@ def _strip_accents(text: str) -> str:
 
 def _normalized(text: str) -> str:
     return re.sub(r"\s+", " ", _strip_accents(text.lower())).strip()
+
+
+def _decision(route: ToolRoute | str, reason: str, confidence: float) -> ToolDecision:
+    return ToolDecision(route=ToolRoute(route), confidence=confidence, reason_code=reason, source="deterministic")
 
 
 def _looks_like_named_entity_question(raw: str, low: str) -> bool:
@@ -38,37 +32,69 @@ def _looks_like_named_entity_question(raw: str, low: str) -> bool:
     return any(token[:1].isupper() and token[1:].islower() for token in tokens)
 
 
-def determine_tool_route(prompt: str, *, memory_available: bool = False) -> ToolRoute:
+def deterministic_tool_decision(prompt: str, *, memory_available: bool = False) -> ToolDecision | None:
     raw = str(prompt or "").strip()
     low = _normalized(raw)
     if not raw:
-        return ToolRoute("ASK", "empty_prompt", 1.0)
+        return _decision(ToolRoute.ASK, "empty_prompt", 1.0)
 
     arithmetic = re.search(r"\d+(?:[.,]\d+)?\s*(?:[+\-*/x×]|mas|menos|por|dividido por|entre)\s*\d+", low)
     if arithmetic and not re.search(r"\b(me crees|esta bien|es correcto|es verdad|dice|dijo|me dijeron)\b", low):
-        return ToolRoute("CALCULATE", "arithmetic_expression", 0.98)
+        return _decision(ToolRoute.CALCULATE, "arithmetic_expression", 0.98)
+    if re.search(r"\d", low) and re.search(r"\b(haceme la cuenta|cuenta rapida|calcula|calculame|calculo|iva|multiplica|divide|suma|resta|restame|sacale)\b", low):
+        return _decision(ToolRoute.CALCULATE, "calculation_intent", 0.9)
+
+    if re.search(r"\b(no busques|sin buscar|no uses internet|no uses memoria|definime|como concepto|como verbo|memoria ram|memoria en computacion)\b", low):
+        return _decision(ToolRoute.ANSWER, "explicit_offline_answer", 0.86)
 
     if re.match(r"^/(?:search|buscar|investigar)\s+", raw, flags=re.I):
-        return ToolRoute("SEARCH", "manual_search", 1.0)
+        return _decision(ToolRoute.SEARCH, "manual_search", 1.0)
 
     if re.match(r"^/(?:memory|memoria|recuerdo)\s+", raw, flags=re.I):
-        return ToolRoute("MEMORY", "manual_memory", 1.0)
-    if re.search(r"\b(recordame|que vimos|que encontraste antes|que encontramos|memoria|guardado)\b", low):
-        return ToolRoute("MEMORY", "memory_requested", 0.94)
+        return _decision(ToolRoute.MEMORY, "manual_memory", 1.0)
+    if re.search(r"\b(recordame|que vimos|lo que ya vimos|ya vimos|que encontraste antes|que encontramos|memoria sobre|busca en recuerdos|recuerdos|guardado|habiamos visto|hablamos de|dijimos antes|te acordas|no recuerdo si hablamos|anotaste|tus notas|registro previo|recupera contexto|tenes guardado|lo anterior|relee lo que guardaste)\b", low):
+        return _decision(ToolRoute.MEMORY, "memory_requested", 0.94)
 
-    if re.search(r"\b(actualmente|hoy|ahora|reciente|ultima version|version actual|version mas nueva|latest|precio actual|quien es actualmente)\b", low):
-        return ToolRoute("SEARCH", "freshness_required", 0.92)
+    if re.search(r"\b(quien gano ayer|quien gano|que gano ayer|cual salio|que paso ayer con eso|ayer fue mejor|que hago con eso|sirve o no sirve|cual de los dos|lo dejo asi|que dijo|cuando fue eso|eso conviene|hacelo)\b", low):
+        return _decision(ToolRoute.ASK, "missing_context_or_confirmation", 0.84)
 
-    if re.search(r"\b(mandale|envi(a|ale)|manda un mail|correo a|whatsapp|llama a|compra|borra|elimina)\b", low):
-        return ToolRoute("ASK", "unsupported_or_side_effect_action", 0.86)
+    if re.search(r"\b(version tengo instalada|que version tengo|version instalada|instalado en mi pc|instalada en mi pc|en mi computadora|en mi compu|mis discos|espacio queda|que tengo instalado|python corriendo|archivo en mi compu|exe ese|prendido ollama)\b", low):
+        return _decision(ToolRoute.ASK, "local_tool_required", 0.88)
+
+    action_verbs = (
+        r"abrime|cerrar|cerra|mov[eé]|mover|mueve|moveme|instala|instal[aá]|elimina|borra|borrame|"
+        r"toca|toc[aá]|subilo|pushealo|cambia|cambi[aá]|desinstala|desinstal[aá]|ordena|orden[aá]|"
+        r"renombralo|corregi|correg[ií]|apaga|apag[aá]|crea|cre[aá]|manda|mand[aá]|mail"
+    )
+    if re.search(rf"\b({action_verbs})\b", low):
+        return _decision(ToolRoute.ASK, "unsupported_or_side_effect_action", 0.86)
+
+    if re.search(r"\b(actualmente|hoy|ahora|reciente|recientes|actualizadas|ultima version|version actual|version mas nueva|latest|precio actual|temperatura|clima|noticias|changelog|quien es actualmente)\b", low):
+        return _decision(ToolRoute.SEARCH, "freshness_required", 0.92)
+
+    if re.search(r"\b(mandale|manda|mand[aá]|envi(a|ale)|envia|manda un mail|correo a|whatsapp|llama a|compra|compralo|borra|borrame|elimina)\b", low):
+        return _decision(ToolRoute.ASK, "unsupported_or_side_effect_action", 0.86)
 
     if memory_available:
-        return ToolRoute("MEMORY", "local_knowledge_available", 0.7)
-    if re.match(r"^\s*(?:busca(?:me)?|investiga|averigua|consulta)\s+", raw, flags=re.I):
-        return ToolRoute("SEARCH", "explicit_search", 0.95)
+        return _decision(ToolRoute.MEMORY, "local_knowledge_available", 0.7)
+    if re.match(r"^\s*(?:busca(?:me)?|busc[aá]|investiga|investig[aá]|averigua|consulta)\s+", raw, flags=re.I):
+        return _decision(ToolRoute.SEARCH, "explicit_search", 0.95)
     if _looks_like_named_entity_question(raw, low):
-        return ToolRoute("SEARCH", "named_entity_grounding", 0.78)
-    return ToolRoute("ANSWER", "default_answer", 0.55)
+        return _decision(ToolRoute.SEARCH, "named_entity_grounding", 0.78)
+    return None
 
 
-__all__ = ["ToolRoute", "determine_tool_route"]
+def determine_tool_route(prompt: str, *, memory_available: bool = False, use_learned: bool = True) -> ToolDecision:
+    deterministic = deterministic_tool_decision(prompt, memory_available=memory_available)
+    if deterministic is not None:
+        return deterministic
+    if use_learned:
+        from .learned_tool_router import learned_tool_decision
+
+        learned = learned_tool_decision(prompt)
+        if learned.confidence >= 0.48:
+            return learned
+    return ToolDecision(ToolRoute.ANSWER, 0.45, "low_confidence_default_answer", "fallback")
+
+
+__all__ = ["ToolRoute", "ToolDecision", "deterministic_tool_decision", "determine_tool_route"]
