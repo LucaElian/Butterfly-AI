@@ -16,6 +16,10 @@ TEXT_EXTENSIONS = {
 }
 DEFAULT_MAX_BYTES = 80_000
 DEFAULT_MAX_CHARS = 40_000
+DEFAULT_IGNORED_DIRS = (
+    ".git", ".venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+    "node_modules", "dist", "build", "out", "target",
+)
 
 
 @dataclass(frozen=True)
@@ -25,6 +29,8 @@ class LocalPathPolicy:
     max_files: int = 2000
     max_results: int = 100
     timeout_seconds: float = 3.0
+    ignored_dirs: tuple[str, ...] = DEFAULT_IGNORED_DIRS
+    include_ignored: bool = False
 
 
 def _utc_timestamp(ts: float) -> str:
@@ -43,6 +49,29 @@ def resolve_path(path: str | Path | None, *, base_dir: Path | None = None) -> Pa
         if not raw.is_absolute():
             raw = (base_dir or Path.cwd()) / raw
     return raw.resolve(strict=False)
+
+
+def _resolve_text_candidate(path: str | Path, *, policy: LocalPathPolicy) -> tuple[Path | None, str | None]:
+    resolved = resolve_path(path, base_dir=policy.base_dir)
+    if resolved.exists():
+        return resolved, None
+    if resolved.suffix:
+        return resolved, None
+
+    parent = resolved.parent
+    stem = resolved.name.lower()
+    candidates = []
+    if parent.exists() and parent.is_dir():
+        for child in parent.iterdir():
+            if child.is_file() and child.stem.lower() == stem and child.suffix.lower() in TEXT_EXTENSIONS:
+                candidates.append(child)
+    candidates = sorted(candidates, key=lambda item: item.name.lower())
+    if len(candidates) == 1:
+        return candidates[0].resolve(strict=False), None
+    if len(candidates) > 1:
+        names = ", ".join(child.name for child in candidates[:5])
+        return None, f"multiple candidate files: {names}"
+    return resolved, None
 
 
 def _file_info(path: Path) -> dict[str, object]:
@@ -112,7 +141,10 @@ def read_text_file(
     max_chars: int = DEFAULT_MAX_CHARS,
 ) -> ToolResult:
     policy = policy or LocalPathPolicy()
-    resolved = resolve_path(path, base_dir=policy.base_dir)
+    resolved, candidate_error = _resolve_text_candidate(path, policy=policy)
+    if candidate_error:
+        return _path_error("filesystem.read", path, candidate_error)
+    assert resolved is not None
     if not resolved.exists():
         return _path_error("filesystem.read", resolved, "path does not exist")
     if not resolved.is_file():
@@ -173,8 +205,11 @@ def _iter_files(root: Path, *, policy: LocalPathPolicy) -> Iterator[Path]:
             children = list(current.iterdir())
         except (PermissionError, OSError):
             continue
+        ignored = {name.lower() for name in policy.ignored_dirs}
         for child in sorted(children, key=lambda p: p.name.lower(), reverse=True):
             if child.is_dir() and depth < policy.max_depth:
+                if not policy.include_ignored and child.name.lower() in ignored:
+                    continue
                 stack.append(child)
             elif child.is_file():
                 files_seen += 1
@@ -281,6 +316,7 @@ def search_text(
 
 
 __all__ = [
+    "DEFAULT_IGNORED_DIRS",
     "LocalPathPolicy",
     "resolve_path",
     "list_directory",

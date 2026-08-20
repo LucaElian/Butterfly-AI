@@ -107,6 +107,15 @@ def parse_arithmetic(prompt: str) -> str | None:
     ):
         return None
 
+    percentage = re.search(
+        r"(\d+(?:[.,]\d+)?)\s*%\s*(?:de|del|sobre)\s*(\d+(?:[.,]\d+)?)",
+        low,
+    )
+    if percentage:
+        percent = _decimal(percentage.group(1))
+        base = _decimal(percentage.group(2))
+        return _format_decimal(base * percent / Decimal("100"))
+
     symbolic = re.search(
         r"(\d+(?:[.,]\d+)?)\s*([+\-*/x×])\s*(\d+(?:[.,]\d+)?)",
         low,
@@ -277,12 +286,12 @@ def parse_knowledge_request(prompt: str) -> dict[str, str] | None:
     if freshness and question:
         return {"query": raw, "mode": "web", "trigger": "freshness"}
 
-    memory = re.search(r"\b(recordame|que vimos|que encontraste antes|que encontramos|memoria|guardado)\b", low)
+    memory = re.search(r"\b(recordame|que vimos|que encontraste antes|que encontramos|memoria sobre|busca en memoria|recuerdo sobre|recuerdos|guardado)\b", low)
     if memory:
         return {"query": raw, "mode": "memory", "trigger": "memory"}
 
     explicit_search = re.match(
-        r"^\s*(?:busca(?:me)?|investiga|averigua|consulta)\s+(?:sobre\s+)?(.+)$",
+        r"^\s*(?:busca(?:me)?|busc[aá]|investiga|investig[aá]|averigua|consulta)\s+(?:sobre\s+)?(.+)$",
         raw,
         flags=re.I,
     )
@@ -401,6 +410,32 @@ def _extract_neural_answer(output: str, shaped: str) -> str:
     return answer.strip()
 
 
+
+def _format_ask_response(reason: str) -> tuple[str, str, dict[str, Any]]:
+    if reason in {"unsupported_or_side_effect_action", "write_or_execution_not_enabled"}:
+        return (
+            "No puedo modificar o borrar archivos con las herramientas locales actuales.",
+            "blocked_unsupported",
+            {"status": "BLOCKED_UNSUPPORTED"},
+        )
+    if reason == "ambiguous_web_or_local":
+        return (
+            "¿Querés que lo busque en este proyecto o en Internet?",
+            "ask",
+            {"status": "NEEDS_CLARIFICATION"},
+        )
+    if reason == "local_version_detection_not_enabled":
+        return (
+            "No tengo una herramienta local segura para detectar esa version instalada todavia.",
+            "ask",
+            {"status": "UNSUPPORTED_LOCAL_CAPABILITY"},
+        )
+    return (
+        "Necesito un poco mas de contexto para hacerlo de forma segura.",
+        "ask",
+        {"status": "NEEDS_CLARIFICATION"},
+    )
+
 class ButterflyRuntime:
     def __init__(self, model, tokenizer):
         self.model = model
@@ -452,28 +487,35 @@ class ButterflyRuntime:
         if deterministic is not None:
             return deterministic
 
-        knowledge_request = parse_knowledge_request(prompt)
-        if knowledge_request is not None:
-            result = answer_knowledge_query(
-                knowledge_request["query"],
-                mode=knowledge_request["mode"],
-            )
-            metadata = dict(result)
-            metadata["capability"] = result["route"]
-            metadata["trigger"] = knowledge_request["trigger"]
-            return RuntimeResponse(result["answer"], result["route"], False, metadata)
-
         knowledge_store = KnowledgeStore()
         memory_hits = knowledge_store.search(prompt, limit=1, require_fresh=bool(TEMPORAL_RE.search(prompt)))
         tool_route = determine_tool_route(prompt, memory_available=bool(memory_hits))
-        if tool_route.route in {ToolRoute.SEARCH, ToolRoute.MEMORY, "SEARCH", "MEMORY"}:
-            mode = "web" if tool_route.route == ToolRoute.SEARCH or tool_route.route == "SEARCH" else "memory"
-            result = answer_knowledge_query(prompt, mode=mode, store=knowledge_store)
-            metadata = dict(result)
-            metadata["capability"] = result["route"]
-            metadata["trigger"] = tool_route.reason
-            metadata["tool_route"] = tool_route.to_dict()
-            return RuntimeResponse(result["answer"], result["route"], False, metadata)
+
+        if tool_route.route == ToolRoute.ASK or tool_route.route == "ASK":
+            answer, route, extra = _format_ask_response(tool_route.reason_code)
+            metadata = {
+                "capability": route,
+                "trigger": tool_route.reason_code,
+                "tool_route": tool_route.to_dict(),
+                "grounded": False,
+                "success": False,
+            }
+            metadata.update(extra)
+            return RuntimeResponse(answer, route, True, metadata)
+
+        if tool_route.route == ToolRoute.CALCULATE or tool_route.route == "CALCULATE":
+            return RuntimeResponse(
+                "No pude resolver esa cuenta con el parser aritmetico seguro.",
+                "arithmetic",
+                True,
+                {
+                    "capability": "arithmetic",
+                    "status": "UNSUPPORTED_ARITHMETIC_FORM",
+                    "tool_route": tool_route.to_dict(),
+                    "grounded": False,
+                    "success": False,
+                },
+            )
 
         if tool_route.route == ToolRoute.LOCAL or tool_route.route == "LOCAL":
             from .tools.registry import execute_tool_call, select_local_tool
@@ -501,8 +543,27 @@ class ButterflyRuntime:
             metadata.update(result.metadata)
             return RuntimeResponse(_format_local_answer(result), "local", False, metadata)
 
-        return self.neural_respond(prompt, history, **generation_kwargs)
+        if tool_route.route in {ToolRoute.SEARCH, ToolRoute.MEMORY, "SEARCH", "MEMORY"}:
+            mode = "web" if tool_route.route == ToolRoute.SEARCH or tool_route.route == "SEARCH" else "memory"
+            knowledge_request = parse_knowledge_request(prompt)
+            query = prompt
+            trigger = tool_route.reason_code
+            if knowledge_request is not None and knowledge_request.get("mode") == mode:
+                query = knowledge_request["query"]
+                trigger = knowledge_request["trigger"]
+            try:
+                result = answer_knowledge_query(query, mode=mode, store=knowledge_store)
+            except TypeError as exc:
+                if "unexpected keyword argument 'store'" not in str(exc):
+                    raise
+                result = answer_knowledge_query(query, mode=mode)
+            metadata = dict(result)
+            metadata["capability"] = result["route"]
+            metadata["trigger"] = trigger
+            metadata["tool_route"] = tool_route.to_dict()
+            return RuntimeResponse(result["answer"], result["route"], False, metadata)
 
+        return self.neural_respond(prompt, history, **generation_kwargs)
 
 def runtime_fingerprint_payload() -> dict[str, Any]:
     return {

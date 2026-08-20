@@ -38,6 +38,9 @@ def deterministic_tool_decision(prompt: str, *, memory_available: bool = False) 
     if not raw:
         return _decision(ToolRoute.ASK, "empty_prompt", 1.0)
 
+    percentage = re.search(r"\d+(?:[.,]\d+)?\s*%\s*(?:de|del|sobre)\s*\d+(?:[.,]\d+)?", low)
+    if percentage and not re.search(r"\b(me crees|esta bien|es correcto|es verdad|dice|dijo|me dijeron)\b", low):
+        return _decision(ToolRoute.CALCULATE, "percentage_expression", 0.98)
     arithmetic = re.search(r"\d+(?:[.,]\d+)?\s*(?:[+\-*/x×]|mas|menos|por|dividido por|entre)\s*\d+", low)
     if arithmetic and not re.search(r"\b(me crees|esta bien|es correcto|es verdad|dice|dijo|me dijeron)\b", low):
         return _decision(ToolRoute.CALCULATE, "arithmetic_expression", 0.98)
@@ -82,10 +85,10 @@ def deterministic_tool_decision(prompt: str, *, memory_available: bool = False) 
     if re.search(r"\b(mandale|manda|mand[aá]|envi(a|ale)|envia|manda un mail|correo a|whatsapp|llama a|compra|compralo|borra|borrame|elimina)\b", low):
         return _decision(ToolRoute.ASK, "unsupported_or_side_effect_action", 0.86)
 
-    if memory_available:
-        return _decision(ToolRoute.MEMORY, "local_knowledge_available", 0.7)
     if re.match(r"^\s*(?:busca(?:me)?|busc[aá]|investiga|investig[aá]|averigua|consulta)\s+", raw, flags=re.I):
         return _decision(ToolRoute.SEARCH, "explicit_search", 0.95)
+    if memory_available:
+        return _decision(ToolRoute.MEMORY, "local_knowledge_available", 0.7)
     if _looks_like_named_entity_question(raw, low):
         return _decision(ToolRoute.SEARCH, "named_entity_grounding", 0.78)
     return None

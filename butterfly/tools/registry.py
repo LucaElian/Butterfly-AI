@@ -5,8 +5,8 @@ from pathlib import Path
 import unicodedata
 from typing import Any
 
-from ..config import ROOT
-from .filesystem import LocalPathPolicy, find_files, get_file_info, list_directory, read_text_file, resolve_path, search_text
+from ..config import CONFIG_DIR, ROOT, load_json
+from .filesystem import DEFAULT_IGNORED_DIRS, LocalPathPolicy, find_files, get_file_info, list_directory, read_text_file, resolve_path, search_text
 from .system import get_cpu_info, get_current_time, get_disk_usage, get_memory_usage, get_python_info, get_system_info, list_processes
 from .types import PROHIBITED_TOOL_NAMES, READ_ONLY_TOOLS, ToolCall, ToolResult, is_read_only_tool
 
@@ -24,8 +24,30 @@ def _normalized(text: str) -> str:
     return re.sub(r"\s+", " ", _strip_accents(str(text or "").lower())).strip()
 
 
-def _policy(base_dir: Path | None = None) -> LocalPathPolicy:
-    return LocalPathPolicy(base_dir=base_dir or ROOT, max_depth=6, max_files=3000, max_results=120, timeout_seconds=4.0)
+def _ignored_dirs_from_config() -> tuple[str, ...]:
+    cfg = load_json(CONFIG_DIR / "local_tools.json", {})
+    if not isinstance(cfg, dict):
+        return DEFAULT_IGNORED_DIRS
+    project_search = cfg.get("project_search")
+    if not isinstance(project_search, dict):
+        return DEFAULT_IGNORED_DIRS
+    ignored = project_search.get("ignored_dirs")
+    if not isinstance(ignored, list):
+        return DEFAULT_IGNORED_DIRS
+    values = tuple(str(item).strip() for item in ignored if str(item).strip())
+    return values or DEFAULT_IGNORED_DIRS
+
+
+def _policy(base_dir: Path | None = None, *, include_ignored: bool = False) -> LocalPathPolicy:
+    return LocalPathPolicy(
+        base_dir=base_dir or ROOT,
+        max_depth=6,
+        max_files=3000,
+        max_results=120,
+        timeout_seconds=4.0,
+        ignored_dirs=_ignored_dirs_from_config(),
+        include_ignored=include_ignored,
+    )
 
 
 def _first_path(prompt: str) -> str | None:
@@ -36,6 +58,8 @@ def _first_path(prompt: str) -> str | None:
     if match:
         return match.group(0).strip().rstrip("?.!,;")
     low = _normalized(prompt)
+    if re.search(r"\breadme\b", low):
+        return "README"
     if re.search(r"\b(este proyecto|el proyecto|esta carpeta|aca|aqui)\b", low):
         return str(ROOT)
     if re.search(r"(?:^|\s)\.\s*$", prompt.strip()):
@@ -65,6 +89,13 @@ def _query_after_markers(prompt: str, markers: tuple[str, ...]) -> str | None:
             return prompt[index + len(marker):].strip(" :?.!\"") or None
     return None
 
+
+
+def _include_ignored_requested(low: str) -> bool:
+    return bool(re.search(
+        r"\b(inclui|incluye|incluir|tambien|también|con)\b.*\b(\.venv|venv|site-packages|node_modules|cache|caches|\.git)\b",
+        low,
+    ))
 
 def _contains_write_intent(low: str) -> bool:
     return bool(re.search(
@@ -104,6 +135,8 @@ def select_local_tool(prompt: str) -> ToolCall | None:
         return ToolCall("system.time", {})
     if re.search(r"\b(version(?: de)? python|python)\b", low) and re.search(r"\b(tengo|instalada|instalado|executable|exe|en esta pc|en mi pc)\b", low):
         return ToolCall("system.python", {})
+    if re.search(r"\b(version.*ollama|ollama.*version)\b", low) and re.search(r"\b(tengo|instalada|instalado|en esta pc|en mi pc|local)\b", low):
+        return ToolCall("local.ask", {"reason": "local_version_detection_not_enabled", "subject": "ollama"})
     if re.search(r"\b(espacio|discos?|disk|storage|libre en [a-z]:|queda en [a-z]:)\b", low):
         return ToolCall("system.disk", {"path": _first_path(raw)})
     if re.search(r"\b(memoria ram disponible|ram disponible|ram estoy usando|memoria disponible|memoria usada|memory usage)\b", low):
@@ -130,12 +163,12 @@ def select_local_tool(prompt: str) -> ToolCall | None:
             path = str(ROOT)
         if query:
             query = re.sub(r"\b(en|dentro de|este proyecto|el proyecto|esta carpeta)\b.*$", "", query, flags=re.I).strip(" :?.!") or query
-        return ToolCall("filesystem.search_text", {"root": path or str(ROOT), "query": query or "", "extension": ext})
+        return ToolCall("filesystem.search_text", {"root": path or str(ROOT), "query": query or "", "extension": ext, "include_ignored": _include_ignored_requested(low)})
     if re.search(r"\b(leeme|lee|leer|read|resumilo|resumir)\b", low):
         return ToolCall("filesystem.read", {"path": path}) if path else ToolCall("local.ask", {"reason": "missing_path"})
     if re.search(r"\b(info|metadata|tamano|tamaño|fecha modificacion|modificado|modifique hoy|modificados hoy)\b", low):
         if "modifi" in low and (not path or re.search(r"\b(esta carpeta|este proyecto|proyecto)\b", low)):
-            return ToolCall("filesystem.find", {"root": path or str(ROOT), "modified_today": True, "extension": ext})
+            return ToolCall("filesystem.find", {"root": path or str(ROOT), "modified_today": True, "extension": ext, "include_ignored": _include_ignored_requested(low)})
         return ToolCall("filesystem.info", {"path": path}) if path else ToolCall("local.ask", {"reason": "missing_path"})
     if re.search(r"\b(que archivos hay|listar|lista|ls|dir|carpetas?)\b", low):
         return ToolCall("filesystem.list", {"path": path or str(ROOT)})
@@ -147,7 +180,7 @@ def select_local_tool(prompt: str) -> ToolCall | None:
             return ToolCall("local.ask", {"reason": "ambiguous_web_or_local"})
         if not _has_local_context(low, path, ext):
             return None
-        return ToolCall("filesystem.find", {"root": path or str(ROOT), "extension": ext, "query": None})
+        return ToolCall("filesystem.find", {"root": path or str(ROOT), "extension": ext, "query": None, "include_ignored": _include_ignored_requested(low)})
     return None
 
 
@@ -160,7 +193,7 @@ def execute_tool_call(call: ToolCall, *, base_dir: Path | None = None) -> ToolRe
         return ToolResult(call.tool, False, None, "prohibited tool name", {"arguments": call.arguments})
 
     args = dict(call.arguments)
-    policy = _policy(base_dir)
+    policy = _policy(base_dir, include_ignored=bool(args.get("include_ignored")))
     if call.tool == "filesystem.list":
         return list_directory(args.get("path"), policy=policy)
     if call.tool == "filesystem.find":

@@ -257,6 +257,11 @@ def command_local_tool_benchmark(_args):
     from .local_tool_benchmark import print_local_tool_benchmark
 
     raise SystemExit(print_local_tool_benchmark())
+def command_runtime_smoke(_args):
+    from .runtime_smoke import print_runtime_smoke
+
+    raise SystemExit(print_runtime_smoke())
+
 def command_utility_smoke(_args):
     from .utility_smoke import print_utility_smoke
 
@@ -457,6 +462,9 @@ def build_parser():
 
     sp = sub.add_parser("utility-smoke")
     sp.set_defaults(func=command_utility_smoke)
+
+    sp = sub.add_parser("runtime-smoke")
+    sp.set_defaults(func=command_runtime_smoke)
 
     sp = sub.add_parser("audit-hardcodes")
     sp.set_defaults(func=command_audit)
