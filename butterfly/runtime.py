@@ -382,6 +382,56 @@ def _format_local_answer(result) -> str:
     return str(data)
 
 
+def _format_action_plan(plan) -> str:
+    lines = [
+        "Plan de accion local (requiere confirmacion)",
+        f"Accion: {plan.tool}",
+        f"Resumen: {plan.summary}",
+        f"Riesgo: {plan.risk.value}",
+        f"Sobrescritura: {'si' if plan.overwrite else 'no'}",
+        f"Reversible: {'si' if plan.reversible else 'no'}",
+        "Targets:",
+    ]
+    for target in plan.resolved_targets:
+        lines.append(f"- {target}")
+    lines.extend([
+        f"Fingerprint: {plan.fingerprint}",
+        f"Para ejecutar respondeme: si, dale, o confirmar {plan.fingerprint}",
+    ])
+    return "\n".join(lines)
+
+
+def _format_action_result(result) -> str:
+    status = getattr(result.status, "value", str(result.status))
+    if status == "SUCCESS":
+        if result.metadata.get("undone_operation_id"):
+            return f"Listo, deshice la operacion {result.metadata.get('undone_operation_id')}."
+        if result.changed_paths:
+            paths = "\n".join(f"- {path}" for path in result.changed_paths)
+            return f"Listo, accion local ejecutada.\nCambios:\n{paths}"
+        return "Listo, accion local ejecutada."
+    if status == "CANCELLED":
+        return f"Cancelado: {result.error or 'la confirmacion ya no es valida'}. No ejecute nada."
+    if status == "BLOCKED":
+        return f"Bloqueado por seguridad: {result.error or 'accion no permitida'}. No ejecute nada."
+    if status == "AMBIGUOUS":
+        return f"Necesito una referencia mas concreta: {result.error or 'accion ambigua'}. No ejecute nada."
+    if status == "UNSUPPORTED":
+        return f"Esa accion local todavia no esta soportada: {result.error or 'unsupported'}. No ejecute nada."
+    return f"No pude completar la accion local: {result.error or status}. No ejecute nada."
+
+
+def _action_metadata(outcome, *, pending: bool = False) -> dict[str, Any]:
+    payload = outcome.to_dict() if hasattr(outcome, "to_dict") else {}
+    status = "NEEDS_CONFIRMATION" if pending else payload.get("status")
+    return {
+        "route": "local_action",
+        "capability": "local_action",
+        "status": status,
+        "success": status == "SUCCESS",
+        "grounded": status == "SUCCESS",
+        "action": payload,
+    }
 def route_deterministic(prompt: str) -> RuntimeResponse | None:
     arithmetic = parse_arithmetic(prompt)
     if arithmetic is not None:
@@ -440,6 +490,7 @@ class ButterflyRuntime:
     def __init__(self, model, tokenizer):
         self.model = model
         self.tokenizer = tokenizer
+        self._pending_action_plan = None
 
     def neural_respond(
         self,
@@ -487,6 +538,40 @@ class ButterflyRuntime:
         if deterministic is not None:
             return deterministic
 
+        from .actions import (
+            ActionPlan,
+            ActionResult,
+            build_action_plan,
+            execute_plan,
+            execute_undo_plan,
+            is_confirmation,
+            is_local_action_intent,
+            is_rejection,
+            verify_confirmation,
+        )
+
+        pending = getattr(self, "_pending_action_plan", None)
+        if pending is not None:
+            if is_rejection(prompt):
+                self._pending_action_plan = None
+                result = ActionResult(pending.action_id, "CANCELLED", [], "user rejected the pending action", False, {})
+                return RuntimeResponse(_format_action_result(result), "local_action", True, _action_metadata(result))
+            if is_confirmation(prompt):
+                if not verify_confirmation(pending, prompt):
+                    self._pending_action_plan = None
+                    result = ActionResult(pending.action_id, "CANCELLED", [], "confirmation did not match the pending plan fingerprint", False, {})
+                    return RuntimeResponse(_format_action_result(result), "local_action", True, _action_metadata(result))
+                self._pending_action_plan = None
+                result = execute_undo_plan(pending) if pending.tool == "filesystem.undo_last" else execute_plan(pending)
+                return RuntimeResponse(_format_action_result(result), "local_action", True, _action_metadata(result))
+            self._pending_action_plan = None
+
+        if is_local_action_intent(prompt):
+            outcome = build_action_plan(prompt, base_dir=ROOT)
+            if isinstance(outcome, ActionPlan):
+                self._pending_action_plan = outcome
+                return RuntimeResponse(_format_action_plan(outcome), "local_action", True, _action_metadata(outcome, pending=True))
+            return RuntimeResponse(_format_action_result(outcome), "local_action", True, _action_metadata(outcome))
         knowledge_store = KnowledgeStore()
         memory_hits = knowledge_store.search(prompt, limit=1, require_fresh=bool(TEMPORAL_RE.search(prompt)))
         tool_route = determine_tool_route(prompt, memory_available=bool(memory_hits))

@@ -60,6 +60,8 @@ Thumbs.db
 .butterfly/dynamic_exam_history.json
 .butterfly/*_history.json
 .butterfly/skill_credit_ledger.json
+.butterfly/action_ledger.jsonl
+.butterfly/undo/
 .butterfly/STOP_*
 
 # Interrupted installer rollback state

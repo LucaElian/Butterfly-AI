@@ -118,9 +118,9 @@ def test_destructive_local_request_is_blocked_without_neural(tmp_path, monkeypat
     readme.write_text("do not delete", encoding="utf-8")
 
     response = _FakeRuntime().respond("borrame README.md")
-    assert response.route == "blocked_unsupported"
-    assert response.metadata["status"] == "BLOCKED_UNSUPPORTED"
-    assert "No puedo modificar o borrar archivos" in response.answer
+    assert response.route == "local_action"
+    assert response.metadata["status"] == "BLOCKED"
+    assert "Bloqueado por seguridad" in response.answer
     assert readme.exists()
 
 
