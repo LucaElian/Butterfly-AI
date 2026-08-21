@@ -432,6 +432,66 @@ def _action_metadata(outcome, *, pending: bool = False) -> dict[str, Any]:
         "grounded": status == "SUCCESS",
         "action": payload,
     }
+
+
+def _format_multi_action_plan(plan) -> str:
+    lines = [
+        f"Plan compuesto local (requiere confirmacion)",
+        f"Resumen: {plan.summary}",
+        f"Acciones: {len(plan.actions)}",
+        f"Riesgo: {plan.risk.value}",
+        f"Reversible completo: {'si' if plan.fully_reversible else 'no'}",
+        "Pasos:",
+    ]
+    for action in plan.actions:
+        lines.append(f"{action.index}. {action.tool}")
+        if 'source' in action.arguments and 'destination' in action.arguments:
+            lines.append(f"   {action.arguments['source']} -> {action.arguments['destination']}")
+        elif 'path' in action.arguments:
+            lines.append(f"   {action.arguments['path']}")
+        else:
+            lines.append(f"   targets: {', '.join(action.resolved_targets)}")
+    lines.extend([
+        f"Archivos/targets afectados: {len(plan.resolved_targets)}",
+        "Sobrescrituras: 0",
+        f"Fingerprint: {plan.fingerprint}",
+        f"Para ejecutar respondeme: si, dale, o confirmar {plan.fingerprint}",
+    ])
+    return "\n".join(lines)
+
+
+def _format_transaction_result(result) -> str:
+    status = getattr(result.status, "value", str(result.status))
+    if status == "SUCCESS":
+        if result.metadata.get("undone_transaction_id"):
+            return f"Listo, deshice el plan {result.metadata.get('undone_transaction_id')}."
+        return f"Listo, plan compuesto ejecutado. Acciones completadas: {len(result.completed_actions)}."
+    if status == "ROLLED_BACK":
+        return f"Una accion fallo y reverti lo ya ejecutado. Motivo: {result.error or 'fallo parcial'}."
+    if status == "ROLLBACK_FAILED":
+        return f"Fallo una accion y tambien fallo el rollback. Revisar manualmente: {result.error or 'rollback fallido'}."
+    if status == "CANCELLED":
+        return f"Cancelado: {result.error or 'la confirmacion ya no es valida'}. No ejecute el plan."
+    if status == "BLOCKED":
+        return f"Bloqueado por seguridad: {result.error or 'plan no permitido'}. No ejecute nada."
+    if status == "AMBIGUOUS":
+        return f"Necesito una regla mas concreta: {result.error or 'plan ambiguo'}. No ejecute nada."
+    if status == "UNSUPPORTED":
+        return f"Ese plan compuesto todavia no esta soportado: {result.error or 'unsupported'}. No ejecute nada."
+    return f"No pude preparar o ejecutar el plan compuesto: {result.error or status}. No ejecute nada."
+
+
+def _transaction_metadata(outcome, *, pending: bool = False) -> dict[str, Any]:
+    payload = outcome.to_dict() if hasattr(outcome, "to_dict") else {}
+    status = "NEEDS_CONFIRMATION" if pending else payload.get("status")
+    return {
+        "route": "multi_action",
+        "capability": "multi_action",
+        "status": status,
+        "success": status == "SUCCESS",
+        "grounded": status == "SUCCESS",
+        "transaction": payload,
+    }
 def route_deterministic(prompt: str) -> RuntimeResponse | None:
     arithmetic = parse_arithmetic(prompt)
     if arithmetic is not None:
@@ -541,11 +601,17 @@ class ButterflyRuntime:
         from .actions import (
             ActionPlan,
             ActionResult,
+            MultiActionPlan,
+            TransactionResult,
             build_action_plan,
+            build_multi_action_plan,
+            execute_multi_action_plan,
             execute_plan,
             execute_undo_plan,
+            execute_undo_transaction_plan,
             is_confirmation,
             is_local_action_intent,
+            is_multi_action_intent,
             is_rejection,
             verify_confirmation,
         )
@@ -554,17 +620,33 @@ class ButterflyRuntime:
         if pending is not None:
             if is_rejection(prompt):
                 self._pending_action_plan = None
+                if isinstance(pending, MultiActionPlan):
+                    result = TransactionResult(pending.plan_id, "CANCELLED", [], [], "user rejected the pending plan", None, {})
+                    return RuntimeResponse(_format_transaction_result(result), "multi_action", True, _transaction_metadata(result))
                 result = ActionResult(pending.action_id, "CANCELLED", [], "user rejected the pending action", False, {})
                 return RuntimeResponse(_format_action_result(result), "local_action", True, _action_metadata(result))
             if is_confirmation(prompt):
                 if not verify_confirmation(pending, prompt):
                     self._pending_action_plan = None
+                    if isinstance(pending, MultiActionPlan):
+                        result = TransactionResult(pending.plan_id, "CANCELLED", [], [], "confirmation did not match the pending plan fingerprint", None, {})
+                        return RuntimeResponse(_format_transaction_result(result), "multi_action", True, _transaction_metadata(result))
                     result = ActionResult(pending.action_id, "CANCELLED", [], "confirmation did not match the pending plan fingerprint", False, {})
                     return RuntimeResponse(_format_action_result(result), "local_action", True, _action_metadata(result))
                 self._pending_action_plan = None
+                if isinstance(pending, MultiActionPlan):
+                    result = execute_undo_transaction_plan(pending) if pending.plan_id.startswith("undo-") else execute_multi_action_plan(pending)
+                    return RuntimeResponse(_format_transaction_result(result), "multi_action", True, _transaction_metadata(result))
                 result = execute_undo_plan(pending) if pending.tool == "filesystem.undo_last" else execute_plan(pending)
                 return RuntimeResponse(_format_action_result(result), "local_action", True, _action_metadata(result))
             self._pending_action_plan = None
+
+        if is_multi_action_intent(prompt):
+            outcome = build_multi_action_plan(prompt, base_dir=ROOT)
+            if isinstance(outcome, MultiActionPlan):
+                self._pending_action_plan = outcome
+                return RuntimeResponse(_format_multi_action_plan(outcome), "multi_action", True, _transaction_metadata(outcome, pending=True))
+            return RuntimeResponse(_format_transaction_result(outcome), "multi_action", True, _transaction_metadata(outcome))
 
         if is_local_action_intent(prompt):
             outcome = build_action_plan(prompt, base_dir=ROOT)

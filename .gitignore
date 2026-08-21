@@ -61,6 +61,8 @@ Thumbs.db
 .butterfly/*_history.json
 .butterfly/skill_credit_ledger.json
 .butterfly/action_ledger.jsonl
+.butterfly/transaction_ledger.jsonl
+.butterfly/transactions/
 .butterfly/undo/
 .butterfly/STOP_*
 

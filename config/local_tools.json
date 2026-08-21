@@ -14,5 +14,9 @@
       "out",
       "target"
     ]
+  },
+  "multi_actions": {
+    "max_actions_per_plan": 25,
+    "max_files_affected": 25
   }
 }

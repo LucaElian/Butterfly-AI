@@ -262,6 +262,11 @@ def command_local_actions_benchmark(_args):
     from .local_actions_benchmark import print_local_actions_benchmark
 
     raise SystemExit(print_local_actions_benchmark())
+
+def command_multi_action_benchmark(_args):
+    from .multi_action_benchmark import print_multi_action_benchmark
+
+    raise SystemExit(print_multi_action_benchmark())
 def command_runtime_smoke(_args):
     from .runtime_smoke import print_runtime_smoke
 
@@ -467,6 +472,8 @@ def build_parser():
 
     sp = sub.add_parser("local-actions-benchmark")
     sp.set_defaults(func=command_local_actions_benchmark)
+    sp = sub.add_parser("multi-action-benchmark")
+    sp.set_defaults(func=command_multi_action_benchmark)
     sp = sub.add_parser("utility-smoke")
     sp.set_defaults(func=command_utility_smoke)
 
