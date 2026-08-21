@@ -6,9 +6,10 @@ import inspect
 import json
 import re
 import unicodedata
+from pathlib import Path
 from typing import Any
 
-from .config import ROOT
+from .config import ROOT, STATE_DIR
 from .epistemic.engine import EpistemicEngine
 from .knowledge import KnowledgeStore, TEMPORAL_RE, answer_knowledge_query
 from .tool_router import determine_tool_route
@@ -316,6 +317,11 @@ def _format_local_answer(result) -> str:
         if result.tool == "local.unsupported":
             return "Esa capacidad todavia no esta habilitada en Safe Local Tools v1; por ahora solo puedo observar en modo lectura."
         if result.tool == "local.ask":
+            reason = ""
+            if isinstance(result.metadata, dict):
+                reason = str((result.metadata.get("arguments") or {}).get("reason", ""))
+            if reason == "ambiguous_web_or_local":
+                return "Necesito saber si queres buscar eso dentro del proyecto o en Internet."
             return "Necesito una ruta o referencia local mas concreta para hacerlo de forma segura."
         return f"No pude ejecutar {result.tool}: {result.error or 'error desconocido'}."
 
@@ -624,12 +630,178 @@ def _format_ask_response(reason: str) -> tuple[str, str, dict[str, Any]]:
         {"status": "NEEDS_CLARIFICATION"},
     )
 
+
+
+def _is_operation_history_request(prompt: str) -> bool:
+    low = _normalized(prompt)
+    return bool(re.search(r"\b(que fue|qué fue|que hice|ultimo que hiciste|ultimo cambio|ultima operacion|última operacion|lo ultimo que hiciste|lo último que hiciste)\b", low))
+
+
+def _operation_history_response() -> RuntimeResponse:
+    from .actions.multi import TRANSACTION_LEDGER_PATH, _read_jsonl
+
+    if not TRANSACTION_LEDGER_PATH.exists():
+        return RuntimeResponse(
+            "No hice ninguna modificacion local todavia.",
+            "operation_history",
+            True,
+            {"capability": "operation_history", "status": "EMPTY", "success": True, "grounded": True},
+        )
+    rows = _read_jsonl(TRANSACTION_LEDGER_PATH)
+    if not rows:
+        return RuntimeResponse(
+            "No hice ninguna modificacion local todavia.",
+            "operation_history",
+            True,
+            {"capability": "operation_history", "status": "EMPTY", "success": True, "grounded": True},
+        )
+    row = rows[-1]
+    paths = list(row.get("changed_paths") or [])[:12]
+    lines = [
+        "Ultima operacion local registrada:",
+        f"- transaction_id: {row.get('transaction_id')}",
+        f"- timestamp: {row.get('timestamp')}",
+        f"- status: {row.get('final_status')}",
+        f"- reversible: {'si' if row.get('reversible') else 'no'}",
+        f"- undo: {row.get('undo_status')}",
+    ]
+    if paths:
+        lines.append("Paths afectados:")
+        lines.extend(f"- {path}" for path in paths)
+    return RuntimeResponse(
+        "\n".join(lines),
+        "operation_history",
+        True,
+        {"capability": "operation_history", "status": "FOUND", "success": True, "grounded": True, "transaction": row},
+    )
+
+
+def _recent_reference_kind(prompt: str) -> str | None:
+    low = _normalized(prompt)
+    if re.search(r"\b(el primero|la primera|primero|primer)\b", low):
+        return "first"
+    if re.search(r"\b(el segundo|la segunda|segundo|segunda)\b", low):
+        return "second"
+    if re.search(r"\b(el otro|la otra|otro tambien|otra tambien|el otro tambien|la otra tambien)\b", low):
+        return "other"
+    if re.search(r"\b(uno|ese|esa)\b", low):
+        return "one"
+    return None
+
+
+def _is_read_recent_request(prompt: str) -> bool:
+    low = _normalized(prompt)
+    return bool(re.search(r"\b(leeme|lee|leer|read)\b", low) or _recent_reference_kind(prompt) in {"other", "first", "second"})
+
+
 class ButterflyRuntime:
-    def __init__(self, model, tokenizer):
+    def __init__(self, model, tokenizer, *, workspace_root: str | Path | None = None):
         self.model = model
         self.tokenizer = tokenizer
+        self.install_root = ROOT.resolve(strict=False)
+        self.workspace_root = Path(workspace_root).resolve(strict=False) if workspace_root is not None else ROOT.resolve(strict=False)
         self._pending_action_plan = None
         self._pending_workspace_proposal = None
+        self._recent_files: list[str] = []
+        self._recent_read_files: list[str] = []
+
+
+    def _ensure_runtime_state(self) -> None:
+        if not hasattr(self, "install_root"):
+            self.install_root = ROOT.resolve(strict=False)
+        if not hasattr(self, "workspace_root"):
+            self.workspace_root = ROOT.resolve(strict=False)
+        if not hasattr(self, "_pending_action_plan"):
+            self._pending_action_plan = None
+        if not hasattr(self, "_pending_workspace_proposal"):
+            self._pending_workspace_proposal = None
+        if not hasattr(self, "_recent_files"):
+            self._recent_files = []
+        if not hasattr(self, "_recent_read_files"):
+            self._recent_read_files = []
+
+    def _runtime_roots_metadata(self) -> dict[str, str]:
+        return {
+            "runtime_workspace": str(self.workspace_root),
+            "butterfly_install_root": str(self.install_root),
+        }
+
+    def _remember_local_result(self, result) -> None:
+        if not getattr(result, "success", False):
+            return
+        data = result.data or {}
+        files: list[str] = []
+        if result.tool == "filesystem.find":
+            files = [str(item.get("path")) for item in data.get("matches", []) if item.get("path")]
+        elif result.tool == "filesystem.list":
+            files = [str(item.get("path")) for item in data.get("entries", []) if item.get("path") and item.get("is_file")]
+        elif result.tool == "filesystem.read" and data.get("path"):
+            path = str(data.get("path"))
+            if path not in self._recent_read_files:
+                self._recent_read_files.append(path)
+        if files:
+            self._recent_files = files[:50]
+
+    def _resolve_recent_file_reference(self, prompt: str) -> str | None:
+        kind = _recent_reference_kind(prompt)
+        if kind is None or not self._recent_files:
+            return None
+        if kind == "first" and len(self._recent_files) >= 1:
+            return self._recent_files[0]
+        if kind == "second" and len(self._recent_files) >= 2:
+            return self._recent_files[1]
+        if kind == "other" and len(self._recent_files) == 2:
+            for path in self._recent_files:
+                if path not in self._recent_read_files:
+                    return path
+            return self._recent_files[1]
+        if kind == "one" and len(self._recent_files) <= 2:
+            return self._recent_files[0]
+        return None
+
+    def _ask_recent_reference(self) -> RuntimeResponse:
+        if not self._recent_files:
+            answer = "Necesito una ruta o un resultado reciente mas concreto para leerlo."
+        else:
+            lines = ["¿Cual queres que lea?"]
+            for index, path in enumerate(self._recent_files[:10], start=1):
+                lines.append(f"{index}. {path}")
+            answer = "\n".join(lines)
+        return RuntimeResponse(
+            answer,
+            "local",
+            True,
+            {"route": "local", "status": "NEEDS_CLARIFICATION", "success": False, "grounded": False, **self._runtime_roots_metadata()},
+        )
+
+    def _local_tool_response(self, prompt: str, *, tool_route=None) -> RuntimeResponse | None:
+        from .tools.registry import execute_tool_call, select_local_tool
+
+        call = select_local_tool(prompt, base_dir=self.workspace_root)
+        if call is None:
+            return None
+        result = execute_tool_call(call, base_dir=self.workspace_root)
+        self._remember_local_result(result)
+        metadata = {
+            "route": "local",
+            "capability": "local",
+            "tool": result.tool,
+            "arguments": call.arguments,
+            "success": result.success,
+            "grounded": bool(result.success),
+            "tool_call": call.to_dict(),
+            "tool_result": result.to_dict(),
+            **self._runtime_roots_metadata(),
+        }
+        if tool_route is not None:
+            metadata["tool_route"] = tool_route.to_dict()
+        metadata.update(result.metadata)
+        route = "ask" if result.tool == "local.ask" else "local"
+        if result.tool == "local.ask":
+            reason = str(call.arguments.get("reason", ""))
+            metadata["status"] = "UNSUPPORTED_LOCAL_CAPABILITY" if reason.endswith("_not_enabled") else "NEEDS_CLARIFICATION"
+        metadata["route"] = route
+        return RuntimeResponse(_format_local_answer(result), route, False, metadata)
 
     def neural_respond(
         self,
@@ -677,6 +849,8 @@ class ButterflyRuntime:
         if deterministic is not None:
             return deterministic
 
+        self._ensure_runtime_state()
+
         from .actions import (
             ActionPlan,
             ActionResult,
@@ -697,6 +871,7 @@ class ButterflyRuntime:
             is_multi_action_intent,
             is_rejection,
             is_workspace_planning_intent,
+            revise_workspace_proposal,
             verify_confirmation,
         )
 
@@ -718,6 +893,12 @@ class ButterflyRuntime:
                     answer = "Propuesta aprobada. Ahora va el plan exacto a confirmar.\n" + _format_multi_action_plan(outcome)
                     return RuntimeResponse(answer, "multi_action", True, _transaction_metadata(outcome, pending=True))
                 return RuntimeResponse(_format_transaction_result(outcome), "multi_action", True, _transaction_metadata(outcome))
+            revised = revise_workspace_proposal(pending_workspace, prompt)
+            if isinstance(revised, WorkspaceProposal):
+                self._pending_workspace_proposal = revised
+                return RuntimeResponse(_format_workspace_proposal(revised), "workspace_planning", True, _workspace_metadata(revised, pending=True))
+            if isinstance(revised, WorkspacePlanningResult):
+                return RuntimeResponse(_format_workspace_result(revised), "workspace_planning", True, _workspace_metadata(revised))
             self._pending_workspace_proposal = None
 
         pending = getattr(self, "_pending_action_plan", None)
@@ -744,26 +925,42 @@ class ButterflyRuntime:
                 result = execute_undo_plan(pending) if pending.tool == "filesystem.undo_last" else execute_plan(pending)
                 return RuntimeResponse(_format_action_result(result), "local_action", True, _action_metadata(result))
             self._pending_action_plan = None
+
+        if _is_operation_history_request(prompt):
+            return _operation_history_response()
+
+        if _is_read_recent_request(prompt) and _recent_reference_kind(prompt) is not None:
+            referenced = self._resolve_recent_file_reference(prompt)
+            if referenced is None:
+                return self._ask_recent_reference()
+            local_response = self._local_tool_response(f"leeme \"{referenced}\"")
+            if local_response is not None:
+                return local_response
+
         if is_workspace_planning_intent(prompt):
-            outcome = build_workspace_proposal(prompt, base_dir=ROOT)
+            outcome = build_workspace_proposal(prompt, base_dir=self.workspace_root)
             if isinstance(outcome, WorkspaceProposal):
                 self._pending_workspace_proposal = outcome
                 return RuntimeResponse(_format_workspace_proposal(outcome), "workspace_planning", True, _workspace_metadata(outcome, pending=True))
             return RuntimeResponse(_format_workspace_result(outcome), "workspace_planning", True, _workspace_metadata(outcome))
 
         if is_multi_action_intent(prompt):
-            outcome = build_multi_action_plan(prompt, base_dir=ROOT)
+            outcome = build_multi_action_plan(prompt, base_dir=self.workspace_root)
             if isinstance(outcome, MultiActionPlan):
                 self._pending_action_plan = outcome
                 return RuntimeResponse(_format_multi_action_plan(outcome), "multi_action", True, _transaction_metadata(outcome, pending=True))
             return RuntimeResponse(_format_transaction_result(outcome), "multi_action", True, _transaction_metadata(outcome))
 
         if is_local_action_intent(prompt):
-            outcome = build_action_plan(prompt, base_dir=ROOT)
+            outcome = build_action_plan(prompt, base_dir=self.workspace_root)
             if isinstance(outcome, ActionPlan):
                 self._pending_action_plan = outcome
                 return RuntimeResponse(_format_action_plan(outcome), "local_action", True, _action_metadata(outcome, pending=True))
             return RuntimeResponse(_format_action_result(outcome), "local_action", True, _action_metadata(outcome))
+        local_response = self._local_tool_response(prompt)
+        if local_response is not None:
+            return local_response
+
         knowledge_store = KnowledgeStore()
         memory_hits = knowledge_store.search(prompt, limit=1, require_fresh=bool(TEMPORAL_RE.search(prompt)))
         tool_route = determine_tool_route(prompt, memory_available=bool(memory_hits))
@@ -797,7 +994,7 @@ class ButterflyRuntime:
         if tool_route.route == ToolRoute.LOCAL or tool_route.route == "LOCAL":
             from .tools.registry import execute_tool_call, select_local_tool
 
-            call = select_local_tool(prompt)
+            call = select_local_tool(prompt, base_dir=self.workspace_root)
             if call is None:
                 return RuntimeResponse(
                     "Necesito una referencia local mas concreta para hacerlo de forma segura.",
@@ -805,7 +1002,7 @@ class ButterflyRuntime:
                     False,
                     {"route": "local", "success": False, "grounded": False, "tool_route": tool_route.to_dict()},
                 )
-            result = execute_tool_call(call, base_dir=ROOT)
+            result = execute_tool_call(call, base_dir=self.workspace_root)
             metadata = {
                 "route": "local",
                 "capability": "local",
@@ -818,7 +1015,12 @@ class ButterflyRuntime:
                 "tool_route": tool_route.to_dict(),
             }
             metadata.update(result.metadata)
-            return RuntimeResponse(_format_local_answer(result), "local", False, metadata)
+            route = "ask" if result.tool == "local.ask" else "local"
+            if result.tool == "local.ask":
+                reason = str(call.arguments.get("reason", ""))
+                metadata["status"] = "UNSUPPORTED_LOCAL_CAPABILITY" if reason.endswith("_not_enabled") else "NEEDS_CLARIFICATION"
+            metadata["route"] = route
+            return RuntimeResponse(_format_local_answer(result), route, False, metadata)
 
         if tool_route.route in {ToolRoute.SEARCH, ToolRoute.MEMORY, "SEARCH", "MEMORY"}:
             mode = "web" if tool_route.route == ToolRoute.SEARCH or tool_route.route == "SEARCH" else "memory"

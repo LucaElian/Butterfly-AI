@@ -293,6 +293,49 @@ def _extract_extensions(raw: str) -> list[str]:
     return seen
 
 
+
+def _excluded_extensions(raw: str) -> list[str]:
+    low = normalized(raw)
+    excluded: list[str] = []
+    known = "txt|json|log|png|jpg|jpeg|md|csv|toml|yaml|yml|py|cs|js|ts"
+    patterns = [
+        rf"\b(?:los|las|el|la)?\s*({known})\b\s+(?:ni|no)\s+(?:los\s+|las\s+|lo\s+|la\s+)?(?:toques|tocar|muevas|mover|separes|separar)",
+        rf"\b(?:no|ni)\s+(?:los\s+|las\s+|lo\s+|la\s+)?(?:toques|tocar|muevas|mover|separes|separar)\s+(?:los\s+|las\s+|el\s+|la\s+)?({known})\b",
+        rf"\b(?:deja|dej[aá]|mantene|manten[eé])\s+(?:los\s+|las\s+|el\s+|la\s+)?({known})\b\s+(?:donde|quietos|quietas|afuera)",
+    ]
+    for pattern in patterns:
+        for match in re.findall(pattern, low):
+            value = "." + (match if isinstance(match, str) else next(item for item in match if item)).lower()
+            if value not in excluded:
+                excluded.append(value)
+    return excluded
+
+def _excluded_name_fragments(raw: str) -> list[str]:
+    low = normalized(raw)
+    fragments: list[str] = []
+    for match in re.findall(r"\b(?:deja|dej[aá]|mantene|manten[eé])\s+([a-z0-9_.-]{1,80})(?:\s+donde\s+esta|\s+quiet[oa]|\s+afuera)?", low):
+        cleaned = match.strip().strip('"\' ')
+        if cleaned and cleaned not in {"los", "las", "el", "la", "uno", "una"}:
+            fragments.append(cleaned)
+    return fragments
+
+
+def _filter_excluded_files(files_by_ext: dict[str, list[Path]], excluded_fragments: list[str]) -> tuple[dict[str, list[Path]], list[str]]:
+    if not excluded_fragments:
+        return files_by_ext, []
+    filtered: dict[str, list[Path]] = {}
+    excluded: list[str] = []
+    for ext, files in files_by_ext.items():
+        kept: list[Path] = []
+        for path in files:
+            stem = path.stem.lower()
+            name = path.name.lower()
+            if any(fragment in {stem, name} or fragment in stem or fragment in name for fragment in excluded_fragments):
+                excluded.append(str(path.resolve(strict=False)))
+            else:
+                kept.append(path)
+        filtered[ext] = kept
+    return filtered, excluded
 def _files_by_extension(base: Path, extensions: list[str], *, include_protected: bool) -> tuple[dict[str, list[Path]], list[str]]:
     policy = _policy()
     project = _is_project_workspace(base, policy)
@@ -350,9 +393,9 @@ def is_workspace_planning_intent(prompt: str) -> bool:
     low = normalized(prompt)
     if re.search(r"\b(limpia|limpiame|limpiar|borra|elimina|delete|shell|powershell|ejecuta|instala)\b", low):
         return True
-    if re.search(r"\b(organiza|organizame|orden[aá]|ordena|ordenar|separa|separame|separar)\b", low):
+    if re.search(r"\b(organiza|organizame|orden[aá]|ordena|ordenar|ordename|acomoda|acomodame|acomodar|agrupa|agrupame|agrupar|separa|separame|separar|pone|pon[eé]|poner)\b", low):
         return True
-    if "como quieras" in low and re.search(r"\b(organiza|ordena|separa)\b", low):
+    if "como quieras" in low and re.search(r"\b(organiza|ordena|ordename|acomoda|separa|pone)\b", low):
         return True
     if re.search(r"\bbackup\b", low) and re.search(r"\b(config|configs|configuration|\.json)\b", low):
         return True
@@ -373,14 +416,21 @@ def build_workspace_proposal(prompt: str, *, base_dir: Path | None = None, inclu
         return _result(WorkspaceProposalStatus.BLOCKED, "workspace planning v1 does not support destructive or execution requests", observation=observation)
     if "como quieras" in low:
         return _result(WorkspaceProposalStatus.NEEDS_CLARIFICATION, "choose an explicit organization strategy first", observation=observation, metadata={"choices": ["GROUP_BY_EXTENSION", "BACKUP_MATCHING_FILES", "MOVE_MATCHING_FILES"]})
-    if re.search(r"\b(organiza|organizame|orden[aá]|ordena|ordenar)\b", low) and not _extract_extensions(raw) and not re.search(r"\b(extension|tipo|fecha)\b", low):
+    if re.search(r"\b(organiza|organizame|orden[aá]|ordena|ordenar|ordename|acomoda|acomodame|acomodar)\b", low) and not _extract_extensions(raw) and not re.search(r"\b(extension|tipo|fecha)\b", low):
         return _result(WorkspaceProposalStatus.NEEDS_CLARIFICATION, "organization criteria are ambiguous", observation=observation, metadata={"choices": ["by extension", "by date", "only temporary files"]})
 
-    if re.search(r"\b(separa|separame|separar)\b", low) or re.search(r"\b(extension|tipo)\b", low):
-        extensions = _extract_extensions(raw) or [ext for ext, count in observation.extensions.items() if ext.startswith(".") and count > 0]
+    if re.search(r"\b(separa|separame|separar|pone|pon[eé]|poner|agrupa|agrupame|agrupar|acomoda|acomodame|acomodar)\b", low) or re.search(r"\b(extension|tipo|aparte)\b", low):
+        requested_extensions = _extract_extensions(raw)
+        excluded_extensions = _excluded_extensions(raw)
+        extensions = [ext for ext in requested_extensions if ext not in excluded_extensions] or [ext for ext, count in observation.extensions.items() if ext.startswith(".") and count > 0 and ext not in excluded_extensions]
         if not extensions:
             return _result(WorkspaceProposalStatus.NEEDS_CLARIFICATION, "no extensions were identified", observation=observation)
         files_by_ext, excluded = _files_by_extension(root, extensions, include_protected=include_protected)
+        excluded_fragments = _excluded_name_fragments(raw)
+        files_by_ext, name_excluded = _filter_excluded_files(files_by_ext, excluded_fragments)
+        excluded.extend(name_excluded)
+        if excluded_extensions:
+            excluded.extend(str(path) for ext in excluded_extensions for path in _files_by_extension(root, [ext], include_protected=True)[0].get(ext, []))
         groups = []
         for ext in extensions:
             destination = root / ext.removeprefix(".").upper()
@@ -388,6 +438,10 @@ def build_workspace_proposal(prompt: str, *, base_dir: Path | None = None, inclu
             if files:
                 groups.append(WorkspaceGroup(ext.removeprefix(".").upper(), ext, str(destination), files, []))
         assumptions = ["Group files by extension into one folder per selected extension."]
+        if excluded_extensions:
+            assumptions.append("Extensions explicitly marked as no-touch were excluded.")
+        if excluded_fragments:
+            assumptions.append("Named files explicitly left in place were excluded.")
         if observation.workspace_kind == "project" and not include_protected:
             assumptions.append("Project files are protected by default.")
         return _make_proposal(root, raw, WorkspaceStrategy.GROUP_BY_EXTENSION, groups, assumptions, excluded, limits)
@@ -462,6 +516,36 @@ def concretize_workspace_proposal(proposal: WorkspaceProposal) -> MultiActionPla
     return built
 
 
+
+def revise_workspace_proposal(proposal: WorkspaceProposal, prompt: str) -> WorkspaceBuildResult | None:
+    raw = str(prompt or "").strip()
+    if not raw:
+        return None
+    excluded_fragments = _excluded_name_fragments(raw)
+    excluded_ext = _excluded_extensions(raw)
+    if not excluded_fragments and not excluded_ext:
+        return None
+    root = Path(proposal.root).resolve(strict=False)
+    new_groups: list[WorkspaceGroup] = []
+    new_exclusions = list(proposal.exclusions)
+    for group in proposal.groups:
+        kept: list[str] = []
+        for file_text in group.files:
+            path = Path(file_text)
+            name = path.name.lower()
+            stem = path.stem.lower()
+            should_exclude = bool(group.extension and group.extension.lower() in excluded_ext)
+            should_exclude = should_exclude or any(fragment in {name, stem} or fragment in name or fragment in stem for fragment in excluded_fragments)
+            if should_exclude:
+                new_exclusions.append(str(path.resolve(strict=False)))
+            else:
+                kept.append(file_text)
+        if kept:
+            new_groups.append(WorkspaceGroup(group.name, group.extension, group.destination, kept, list(group.protected_files)))
+    if not new_groups:
+        return _result(WorkspaceProposalStatus.NEEDS_CLARIFICATION, "the requested modification would leave no files to organize", observation=observe_workspace(root))
+    assumptions = list(proposal.assumptions) + ["Previous workspace proposal was superseded by your modification."]
+    return _make_proposal(root, raw, proposal.strategy, new_groups, assumptions, sorted(set(new_exclusions)), (proposal.max_actions_per_plan, proposal.max_files_affected))
 __all__ = [
     "WorkspaceBuildResult",
     "WorkspaceGroup",
@@ -474,4 +558,5 @@ __all__ = [
     "concretize_workspace_proposal",
     "is_workspace_planning_intent",
     "observe_workspace",
+    "revise_workspace_proposal",
 ]

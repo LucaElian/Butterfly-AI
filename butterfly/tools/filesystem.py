@@ -253,6 +253,7 @@ def find_files(
         matches.append(_file_info(file))
         if len(matches) >= policy.max_results:
             break
+    matches.sort(key=lambda item: str(item.get("path", "")).lower())
     return ToolResult(
         "filesystem.find",
         True,

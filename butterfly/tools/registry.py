@@ -40,7 +40,7 @@ def _ignored_dirs_from_config() -> tuple[str, ...]:
 
 def _policy(base_dir: Path | None = None, *, include_ignored: bool = False) -> LocalPathPolicy:
     return LocalPathPolicy(
-        base_dir=base_dir or ROOT,
+        base_dir=(base_dir or Path.cwd()).resolve(strict=False),
         max_depth=6,
         max_files=3000,
         max_results=120,
@@ -61,7 +61,7 @@ def _first_path(prompt: str) -> str | None:
     if re.search(r"\breadme\b", low):
         return "README"
     if re.search(r"\b(este proyecto|el proyecto|esta carpeta|aca|aqui)\b", low):
-        return str(ROOT)
+        return "."
     if re.search(r"(?:^|\s)\.\s*$", prompt.strip()):
         return "."
     simple_file = re.search(r"\b([A-Za-z0-9_.-]+\.(?:md|txt|json|py|toml|yaml|yml|log|bat|sh|cfg|ini))\b", prompt, flags=re.I)
@@ -75,11 +75,32 @@ def _extension(prompt: str) -> str | None:
     if matches:
         return "." + matches[-1].lower()
     low = _normalized(prompt)
-    named = re.search(r"\b(python|texto|json|markdown|logs?|exe)\b", low)
+    named = re.search(r"\b(py|python|txt|texto|textos|json|md|markdown|logs?|exe|csv|toml|ya?ml|png|jpe?g|bat|sh)\b", low)
     if named:
-        return {"python": ".py", "texto": ".txt", "json": ".json", "markdown": ".md", "log": ".log", "logs": ".log", "exe": ".exe"}[named.group(1)]
+        value = named.group(1)
+        return {
+            "py": ".py",
+            "python": ".py",
+            "txt": ".txt",
+            "texto": ".txt",
+            "textos": ".txt",
+            "json": ".json",
+            "md": ".md",
+            "markdown": ".md",
+            "log": ".log",
+            "logs": ".log",
+            "exe": ".exe",
+            "csv": ".csv",
+            "toml": ".toml",
+            "yaml": ".yaml",
+            "yml": ".yml",
+            "png": ".png",
+            "jpg": ".jpg",
+            "jpeg": ".jpeg",
+            "bat": ".bat",
+            "sh": ".sh",
+        }[value]
     return None
-
 
 def _query_after_markers(prompt: str, markers: tuple[str, ...]) -> str | None:
     low = _normalized(prompt)
@@ -123,7 +144,7 @@ def _looks_like_web_or_concept_request(low: str) -> bool:
     ))
 
 
-def select_local_tool(prompt: str) -> ToolCall | None:
+def select_local_tool(prompt: str, *, base_dir: Path | None = None) -> ToolCall | None:
     raw = str(prompt or "").strip()
     low = _normalized(raw)
     if not raw:
@@ -160,27 +181,32 @@ def select_local_tool(prompt: str) -> ToolCall | None:
     if re.search(r"\b(donde aparece|aparece|buscar texto|busca texto|search_text|contiene)\b", low):
         query = _query_after_markers(raw, ("donde aparece", "aparece", "buscar texto", "busca texto", "contiene"))
         if not path and re.search(r"\b(este proyecto|proyecto|esta carpeta)\b", low):
-            path = str(ROOT)
+            path = "."
         if query:
             query = re.sub(r"\b(en|dentro de|este proyecto|el proyecto|esta carpeta)\b.*$", "", query, flags=re.I).strip(" :?.!") or query
-        return ToolCall("filesystem.search_text", {"root": path or str(ROOT), "query": query or "", "extension": ext, "include_ignored": _include_ignored_requested(low)})
+        return ToolCall("filesystem.search_text", {"root": path or ".", "query": query or "", "extension": ext, "include_ignored": _include_ignored_requested(low)})
     if re.search(r"\b(leeme|lee|leer|read|resumilo|resumir)\b", low):
         return ToolCall("filesystem.read", {"path": path}) if path else ToolCall("local.ask", {"reason": "missing_path"})
     if re.search(r"\b(info|metadata|tamano|tamaño|fecha modificacion|modificado|modifique hoy|modificados hoy)\b", low):
         if "modifi" in low and (not path or re.search(r"\b(esta carpeta|este proyecto|proyecto)\b", low)):
-            return ToolCall("filesystem.find", {"root": path or str(ROOT), "modified_today": True, "extension": ext, "include_ignored": _include_ignored_requested(low)})
+            return ToolCall("filesystem.find", {"root": path or ".", "modified_today": True, "extension": ext, "include_ignored": _include_ignored_requested(low)})
         return ToolCall("filesystem.info", {"path": path}) if path else ToolCall("local.ask", {"reason": "missing_path"})
     if re.search(r"\b(que archivos hay|listar|lista|ls|dir|carpetas?)\b", low):
-        return ToolCall("filesystem.list", {"path": path or str(ROOT)})
+        return ToolCall("filesystem.list", {"path": path or "."})
 
     if re.search(r"\b(busca|buscame|encontra|encuentra|find|archivos?)\b", low):
         if not path and re.search(r"\b(en este proyecto|este proyecto|el proyecto|esta carpeta|dentro de)\b", low):
-            path = str(ROOT)
+            path = "."
         if not path and re.search(r"\bresearchpacket\b", low):
             return ToolCall("local.ask", {"reason": "ambiguous_web_or_local"})
         if not _has_local_context(low, path, ext):
             return None
-        return ToolCall("filesystem.find", {"root": path or str(ROOT), "extension": ext, "query": None, "include_ignored": _include_ignored_requested(low)})
+        query = None
+        if not ext:
+            query = _query_after_markers(raw, ("buscame", "busca", "buscar", "encontra", "encuentra", "find"))
+            if query:
+                query = re.sub(r"\b(de|en|aca|aqui|esta carpeta|este proyecto|el proyecto)\b.*$", "", query, flags=re.I).strip(" :?.!") or None
+        return ToolCall("filesystem.find", {"root": path or ".", "extension": ext, "query": query, "include_ignored": _include_ignored_requested(low)})
     return None
 
 
@@ -209,13 +235,13 @@ def execute_tool_call(call: ToolCall, *, base_dir: Path | None = None) -> ToolRe
     if call.tool == "filesystem.read":
         return read_text_file(args.get("path"), policy=policy)
     if call.tool == "filesystem.search_text":
-        return search_text(args.get("root"), args.get("query") or "", extension=args.get("extension"), policy=policy)
+        return search_text(args.get("root") or ".", args.get("query") or "", extension=args.get("extension"), policy=policy)
     if call.tool == "system.time":
         return get_current_time()
     if call.tool == "system.info":
         return get_system_info()
     if call.tool == "system.disk":
-        return get_disk_usage(args.get("path") or base_dir or ROOT)
+        return get_disk_usage(args.get("path") or base_dir or Path.cwd())
     if call.tool == "system.memory":
         return get_memory_usage()
     if call.tool == "system.cpu":

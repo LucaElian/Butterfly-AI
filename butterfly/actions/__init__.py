@@ -26,6 +26,7 @@ from .workspace import (
     concretize_workspace_proposal,
     is_workspace_planning_intent,
     observe_workspace,
+    revise_workspace_proposal,
 )
 
 __all__ = [
@@ -58,5 +59,6 @@ __all__ = [
     "is_rejection",
     "is_workspace_planning_intent",
     "observe_workspace",
+    "revise_workspace_proposal",
     "verify_confirmation",
 ]

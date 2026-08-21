@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 
 from .config import ensure_dirs, project_relpath
 from .memory import MemoryStore
@@ -21,8 +22,11 @@ def command_chat(args):
     from .training.runtime import best_device
 
     model, _, tokenizer = load_active(device=best_device())
-    runtime = ButterflyRuntime(model, tokenizer)
+    workspace = Path(args.workspace).resolve(strict=False) if args.workspace else Path.cwd().resolve(strict=False)
+    runtime = ButterflyRuntime(model, tokenizer, workspace_root=workspace)
     print("ButterflyAI unified local chat. Ctrl+C to exit.")
+    print(f"Workspace: {workspace}")
+    print(f"Install root: {runtime.install_root}")
     history = []
     while True:
         try:
@@ -391,6 +395,7 @@ def build_parser():
     sp.add_argument("--max-tokens", type=int, default=150)
     sp.add_argument("--temperature", type=float, default=.58)
     sp.add_argument("--repetition-penalty", type=float, default=1.24)
+    sp.add_argument("--workspace", default=None, help="Workspace root for local file/tool references. Defaults to the current directory.")
     sp.set_defaults(func=command_chat)
 
     sp = sub.add_parser("evaluate")

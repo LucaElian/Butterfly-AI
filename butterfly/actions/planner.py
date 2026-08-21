@@ -52,7 +52,7 @@ def snapshot_matches(snapshot: TargetSnapshot) -> bool:
     return current == snapshot
 
 
-def _canonical_fingerprint(tool: str, arguments: dict[str, Any], targets: list[str], risk: ActionRisk, reversible: bool, overwrite: bool, metadata: dict[str, TargetSnapshot]) -> str:
+def _canonical_fingerprint(tool: str, arguments: dict[str, Any], targets: list[str], risk: ActionRisk, reversible: bool, overwrite: bool, metadata: dict[str, TargetSnapshot], workspace_root: str | None = None) -> str:
     payload = {
         "tool": tool,
         "arguments": arguments,
@@ -61,6 +61,7 @@ def _canonical_fingerprint(tool: str, arguments: dict[str, Any], targets: list[s
         "reversible": reversible,
         "overwrite": overwrite,
         "target_metadata": {key: value.to_dict() for key, value in sorted(metadata.items())},
+        "workspace_root": workspace_root,
     }
     raw = json.dumps(payload, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
@@ -75,7 +76,7 @@ def _make_plan(tool: str, arguments: dict[str, Any], targets: list[Path], summar
         if not _inside_base(path, base_dir):
             return _result(ActionStatus.BLOCKED, "write target is outside the approved project root", {"path": str(path)})
     metadata = {str(path.resolve(strict=False)): _snapshot(path) for path in targets}
-    fingerprint = _canonical_fingerprint(tool, arguments, resolved, risk, True, False, metadata)
+    fingerprint = _canonical_fingerprint(tool, arguments, resolved, risk, True, False, metadata, str(base_dir.resolve(strict=False)))
     return ActionPlan(
         action_id=uuid.uuid4().hex[:12],
         tool=tool,
