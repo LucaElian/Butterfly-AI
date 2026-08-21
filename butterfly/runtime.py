@@ -561,6 +561,8 @@ def _format_workspace_result(result) -> str:
         return prefix + f"Esa estrategia de workspace todavia no esta soportada: {result.error or 'unsupported'}."
     if status == "STALE":
         return prefix + f"La propuesta quedo vieja: {result.error or 'workspace modificado'}."
+    if status in {"REJECTED", "CANCELLED"}:
+        return prefix + f"Propuesta cancelada: {result.error or status}. No ejecute nada."
     return prefix + f"No pude preparar la propuesta: {result.error or status}."
 
 
@@ -636,6 +638,30 @@ def _is_operation_history_request(prompt: str) -> bool:
     low = _normalized(prompt)
     return bool(re.search(r"\b(que fue|qué fue|que hice|ultimo que hiciste|ultimo cambio|ultima operacion|última operacion|lo ultimo que hiciste|lo último que hiciste)\b", low))
 
+
+def _is_pending_state_question(prompt: str) -> bool:
+    low = _normalized(prompt)
+    return bool(re.search(
+        r"\b(que vas a hacer|que vas a tocar|que archivos vas|que archivos pensas|que pensas tocar|que pensas hacer|exactamente|plan|propuesta|acciones exactas|dejaste afuera|excluido|incluido|destino|fingerprint)\b",
+        low,
+    ))
+
+
+def _is_undo_request(prompt: str) -> bool:
+    low = _normalized(prompt)
+    return bool(re.search(r"\b(deshace|deshacelo|deshacer|undo|reverti|revertir)\b", low))
+
+def _is_cancellation_request(prompt: str) -> bool:
+    return _normalized(prompt) in {"cancelar", "cancela", "cancelalo", "stop", "para"}
+
+
+def _ask_without_pending_response() -> RuntimeResponse:
+    return RuntimeResponse(
+        "No tengo ninguna propuesta o plan pendiente para confirmar.",
+        "ask",
+        True,
+        {"capability": "confirmation", "status": "NO_PENDING_STATE", "success": False, "grounded": False},
+    )
 
 def _operation_history_response() -> RuntimeResponse:
     from .actions.multi import TRANSACTION_LEDGER_PATH, _read_jsonl
@@ -860,6 +886,7 @@ class ButterflyRuntime:
             WorkspaceProposal,
             build_action_plan,
             build_multi_action_plan,
+            build_undo_transaction_plan,
             build_workspace_proposal,
             concretize_workspace_proposal,
             execute_multi_action_plan,
@@ -877,6 +904,10 @@ class ButterflyRuntime:
 
         pending_workspace = getattr(self, "_pending_workspace_proposal", None)
         if pending_workspace is not None:
+            if _is_cancellation_request(prompt):
+                self._pending_workspace_proposal = None
+                result = WorkspacePlanningResult("CANCELLED", "user cancelled the pending workspace proposal", pending_workspace.observation, {"proposal_id": pending_workspace.proposal_id})
+                return RuntimeResponse(_format_workspace_result(result), "workspace_planning", True, _workspace_metadata(result))
             if is_rejection(prompt):
                 self._pending_workspace_proposal = None
                 result = WorkspacePlanningResult("REJECTED", "user rejected the pending workspace proposal", pending_workspace.observation, {"proposal_id": pending_workspace.proposal_id})
@@ -893,22 +924,24 @@ class ButterflyRuntime:
                     answer = "Propuesta aprobada. Ahora va el plan exacto a confirmar.\n" + _format_multi_action_plan(outcome)
                     return RuntimeResponse(answer, "multi_action", True, _transaction_metadata(outcome, pending=True))
                 return RuntimeResponse(_format_transaction_result(outcome), "multi_action", True, _transaction_metadata(outcome))
+            if _is_pending_state_question(prompt):
+                answer = "Esto todavia es una propuesta; despues de aprobarla te mostrare las acciones exactas.\n" + _format_workspace_proposal(pending_workspace)
+                return RuntimeResponse(answer, "workspace_planning", True, _workspace_metadata(pending_workspace, pending=True))
             revised = revise_workspace_proposal(pending_workspace, prompt)
             if isinstance(revised, WorkspaceProposal):
                 self._pending_workspace_proposal = revised
                 return RuntimeResponse(_format_workspace_proposal(revised), "workspace_planning", True, _workspace_metadata(revised, pending=True))
             if isinstance(revised, WorkspacePlanningResult):
                 return RuntimeResponse(_format_workspace_result(revised), "workspace_planning", True, _workspace_metadata(revised))
-            self._pending_workspace_proposal = None
 
         pending = getattr(self, "_pending_action_plan", None)
         if pending is not None:
-            if is_rejection(prompt):
+            if _is_cancellation_request(prompt) or is_rejection(prompt):
                 self._pending_action_plan = None
                 if isinstance(pending, MultiActionPlan):
-                    result = TransactionResult(pending.plan_id, "CANCELLED", [], [], "user rejected the pending plan", None, {})
+                    result = TransactionResult(pending.plan_id, "CANCELLED", [], [], "user cancelled the pending plan", None, {})
                     return RuntimeResponse(_format_transaction_result(result), "multi_action", True, _transaction_metadata(result))
-                result = ActionResult(pending.action_id, "CANCELLED", [], "user rejected the pending action", False, {})
+                result = ActionResult(pending.action_id, "CANCELLED", [], "user cancelled the pending action", False, {})
                 return RuntimeResponse(_format_action_result(result), "local_action", True, _action_metadata(result))
             if is_confirmation(prompt):
                 if not verify_confirmation(pending, prompt):
@@ -924,8 +957,15 @@ class ButterflyRuntime:
                     return RuntimeResponse(_format_transaction_result(result), "multi_action", True, _transaction_metadata(result))
                 result = execute_undo_plan(pending) if pending.tool == "filesystem.undo_last" else execute_plan(pending)
                 return RuntimeResponse(_format_action_result(result), "local_action", True, _action_metadata(result))
-            self._pending_action_plan = None
+            if _is_pending_state_question(prompt):
+                if isinstance(pending, MultiActionPlan):
+                    return RuntimeResponse(_format_multi_action_plan(pending), "multi_action", True, _transaction_metadata(pending, pending=True))
+                return RuntimeResponse(_format_action_plan(pending), "local_action", True, _action_metadata(pending, pending=True))
 
+        if is_confirmation(prompt) or is_rejection(prompt) or _is_cancellation_request(prompt):
+            return _ask_without_pending_response()
+        if _is_pending_state_question(prompt) and not _is_undo_request(prompt):
+            return _ask_without_pending_response()
         if _is_operation_history_request(prompt):
             return _operation_history_response()
 
@@ -943,6 +983,15 @@ class ButterflyRuntime:
                 self._pending_workspace_proposal = outcome
                 return RuntimeResponse(_format_workspace_proposal(outcome), "workspace_planning", True, _workspace_metadata(outcome, pending=True))
             return RuntimeResponse(_format_workspace_result(outcome), "workspace_planning", True, _workspace_metadata(outcome))
+
+        if _is_undo_request(prompt):
+            outcome = build_undo_transaction_plan(base_dir=self.workspace_root)
+            if isinstance(outcome, MultiActionPlan):
+                self._pending_action_plan = outcome
+                return RuntimeResponse(_format_multi_action_plan(outcome), "multi_action", True, _transaction_metadata(outcome, pending=True))
+            status = getattr(outcome.status, "value", str(outcome.status)) if hasattr(outcome, "status") else ""
+            if status != "FAILED_BEFORE_EXECUTION":
+                return RuntimeResponse(_format_transaction_result(outcome), "multi_action", True, _transaction_metadata(outcome))
 
         if is_multi_action_intent(prompt):
             outcome = build_multi_action_plan(prompt, base_dir=self.workspace_root)
