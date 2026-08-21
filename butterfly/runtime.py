@@ -730,6 +730,8 @@ class ButterflyRuntime:
         self._pending_workspace_proposal = None
         self._recent_files: list[str] = []
         self._recent_read_files: list[str] = []
+        from .dialogue import DialogueContext
+        self._dialogue_context = DialogueContext()
 
 
     def _ensure_runtime_state(self) -> None:
@@ -745,6 +747,20 @@ class ButterflyRuntime:
             self._recent_files = []
         if not hasattr(self, "_recent_read_files"):
             self._recent_read_files = []
+        if not hasattr(self, "_dialogue_context"):
+            from .dialogue import DialogueContext
+            self._dialogue_context = DialogueContext()
+
+    def _dialogue_metadata(self, prompt: str) -> dict[str, Any]:
+        from .dialogue import understand_dialogue, update_dialogue_context
+
+        act = understand_dialogue(prompt, self._dialogue_context)
+        update_dialogue_context(self._dialogue_context, act, prompt)
+        return {
+            "dialogue_act": act.to_dict(),
+            "dialogue_context": self._dialogue_context.snapshot(),
+        }
+
 
     def _runtime_roots_metadata(self) -> dict[str, str]:
         return {
@@ -876,6 +892,7 @@ class ButterflyRuntime:
             return deterministic
 
         self._ensure_runtime_state()
+        dialogue_metadata = self._dialogue_metadata(prompt)
 
         from .actions import (
             ActionPlan,
@@ -1024,6 +1041,7 @@ class ButterflyRuntime:
                 "success": False,
             }
             metadata.update(extra)
+            metadata.update(dialogue_metadata)
             return RuntimeResponse(answer, route, True, metadata)
 
         if tool_route.route == ToolRoute.CALCULATE or tool_route.route == "CALCULATE":
@@ -1089,9 +1107,12 @@ class ButterflyRuntime:
             metadata["capability"] = result["route"]
             metadata["trigger"] = trigger
             metadata["tool_route"] = tool_route.to_dict()
+            metadata.update(dialogue_metadata)
             return RuntimeResponse(result["answer"], result["route"], False, metadata)
 
-        return self.neural_respond(prompt, history, **generation_kwargs)
+        response = self.neural_respond(prompt, history, **generation_kwargs)
+        response.metadata.update(dialogue_metadata)
+        return response
 
 def runtime_fingerprint_payload() -> dict[str, Any]:
     return {

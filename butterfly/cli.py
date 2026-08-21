@@ -277,6 +277,18 @@ def command_workspace_planning_benchmark(_args):
     from .workspace_planning_benchmark import print_workspace_planning_benchmark
 
     raise SystemExit(print_workspace_planning_benchmark())
+
+
+def command_dialogue_benchmark(_args):
+    from .dialogue_benchmark import print_dialogue_benchmark
+
+    raise SystemExit(print_dialogue_benchmark())
+
+def command_dialogue_stress(_args):
+    from .dialogue_stress import print_dialogue_stress
+
+    raise SystemExit(print_dialogue_stress())
+
 def command_runtime_smoke(_args):
     from .runtime_smoke import print_runtime_smoke
 
@@ -488,6 +500,13 @@ def build_parser():
 
     sp = sub.add_parser("workspace-planning-benchmark")
     sp.set_defaults(func=command_workspace_planning_benchmark)
+
+    sp = sub.add_parser("dialogue-benchmark")
+    sp.set_defaults(func=command_dialogue_benchmark)
+
+    sp = sub.add_parser("dialogue-stress")
+    sp.set_defaults(func=command_dialogue_stress)
+
     sp = sub.add_parser("utility-smoke")
     sp.set_defaults(func=command_utility_smoke)
 
