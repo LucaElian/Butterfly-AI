@@ -492,6 +492,84 @@ def _transaction_metadata(outcome, *, pending: bool = False) -> dict[str, Any]:
         "grounded": status == "SUCCESS",
         "transaction": payload,
     }
+
+
+def _format_workspace_observation(observation) -> str:
+    kind = "proyecto" if observation.workspace_kind == "project" else "carpeta generica"
+    lines = [
+        f"Inspeccion read-only de {observation.root}",
+        f"Tipo: {kind}",
+        f"Archivos: {observation.file_count} | Carpetas: {observation.directory_count}",
+        f"Tamano total observado: {_format_bytes(observation.total_size)}",
+    ]
+    if observation.extensions:
+        ext = ", ".join(f"{key}={value}" for key, value in list(observation.extensions.items())[:8])
+        lines.append(f"Extensiones: {ext}")
+    if observation.limits_hit:
+        lines.append("Limites de inspeccion alcanzados; la propuesta queda conservadora.")
+    return "\n".join(lines)
+
+
+def _format_workspace_proposal(proposal) -> str:
+    lines = [
+        "Propuesta de organizacion de workspace (solo idea, no ejecuta)",
+        _format_workspace_observation(proposal.observation),
+        f"Estrategia: {proposal.strategy.value}",
+        f"Cambios previstos: {proposal.predicted_changes}",
+    ]
+    if proposal.assumptions:
+        lines.append("Supuestos:")
+        for item in proposal.assumptions:
+            lines.append(f"- {item}")
+    if proposal.exclusions:
+        lines.append("Excluido/protegido por defecto:")
+        for item in proposal.exclusions[:12]:
+            lines.append(f"- {item}")
+    lines.append("Grupos propuestos:")
+    for group in proposal.groups:
+        lines.append(f"- {group.name}: {len(group.files)} archivo(s) -> {group.destination}")
+        for path in group.files[:8]:
+            lines.append(f"  - {path}")
+        if len(group.files) > 8:
+            lines.append(f"  - ... {len(group.files) - 8} mas")
+    lines.extend([
+        f"Fingerprint: {proposal.fingerprint}",
+        f"Para aprobar la idea respondeme: si, dale, o confirmar {proposal.fingerprint}",
+        "Despues de aprobar voy a mostrar las acciones exactas y pedir otra confirmacion.",
+    ])
+    return "\n".join(lines)
+
+
+def _format_workspace_result(result) -> str:
+    status = getattr(result.status, "value", str(result.status))
+    observation = result.observation
+    prefix = _format_workspace_observation(observation) + "\n" if observation else ""
+    if status == "NEEDS_CLARIFICATION":
+        choices = result.metadata.get("choices") or []
+        if choices:
+            return prefix + "Necesito que elijas una estrategia concreta:\n" + "\n".join(f"- {choice}" for choice in choices)
+        return prefix + f"Necesito una regla mas concreta: {result.error or 'pedido ambiguo'}."
+    if status == "BLOCKED":
+        return prefix + f"Bloqueado por seguridad: {result.error or 'pedido no permitido'}. No ejecute nada."
+    if status == "UNSUPPORTED":
+        return prefix + f"Esa estrategia de workspace todavia no esta soportada: {result.error or 'unsupported'}."
+    if status == "STALE":
+        return prefix + f"La propuesta quedo vieja: {result.error or 'workspace modificado'}."
+    return prefix + f"No pude preparar la propuesta: {result.error or status}."
+
+
+def _workspace_metadata(outcome, *, pending: bool = False) -> dict[str, Any]:
+    payload = outcome.to_dict() if hasattr(outcome, "to_dict") else {}
+    status = "PROPOSED" if pending else payload.get("status")
+    return {
+        "route": "workspace_planning",
+        "capability": "workspace_planning",
+        "status": status,
+        "success": False,
+        "grounded": True,
+        "proposal": payload,
+    }
+
 def route_deterministic(prompt: str) -> RuntimeResponse | None:
     arithmetic = parse_arithmetic(prompt)
     if arithmetic is not None:
@@ -551,6 +629,7 @@ class ButterflyRuntime:
         self.model = model
         self.tokenizer = tokenizer
         self._pending_action_plan = None
+        self._pending_workspace_proposal = None
 
     def neural_respond(
         self,
@@ -603,8 +682,12 @@ class ButterflyRuntime:
             ActionResult,
             MultiActionPlan,
             TransactionResult,
+            WorkspacePlanningResult,
+            WorkspaceProposal,
             build_action_plan,
             build_multi_action_plan,
+            build_workspace_proposal,
+            concretize_workspace_proposal,
             execute_multi_action_plan,
             execute_plan,
             execute_undo_plan,
@@ -613,8 +696,29 @@ class ButterflyRuntime:
             is_local_action_intent,
             is_multi_action_intent,
             is_rejection,
+            is_workspace_planning_intent,
             verify_confirmation,
         )
+
+        pending_workspace = getattr(self, "_pending_workspace_proposal", None)
+        if pending_workspace is not None:
+            if is_rejection(prompt):
+                self._pending_workspace_proposal = None
+                result = WorkspacePlanningResult("REJECTED", "user rejected the pending workspace proposal", pending_workspace.observation, {"proposal_id": pending_workspace.proposal_id})
+                return RuntimeResponse(_format_workspace_result(result), "workspace_planning", True, _workspace_metadata(result))
+            if is_confirmation(prompt):
+                if not verify_confirmation(pending_workspace, prompt):
+                    self._pending_workspace_proposal = None
+                    result = WorkspacePlanningResult("STALE", "confirmation did not match the pending workspace proposal fingerprint", pending_workspace.observation, {"proposal_id": pending_workspace.proposal_id})
+                    return RuntimeResponse(_format_workspace_result(result), "workspace_planning", True, _workspace_metadata(result))
+                self._pending_workspace_proposal = None
+                outcome = concretize_workspace_proposal(pending_workspace)
+                if isinstance(outcome, MultiActionPlan):
+                    self._pending_action_plan = outcome
+                    answer = "Propuesta aprobada. Ahora va el plan exacto a confirmar.\n" + _format_multi_action_plan(outcome)
+                    return RuntimeResponse(answer, "multi_action", True, _transaction_metadata(outcome, pending=True))
+                return RuntimeResponse(_format_transaction_result(outcome), "multi_action", True, _transaction_metadata(outcome))
+            self._pending_workspace_proposal = None
 
         pending = getattr(self, "_pending_action_plan", None)
         if pending is not None:
@@ -640,6 +744,12 @@ class ButterflyRuntime:
                 result = execute_undo_plan(pending) if pending.tool == "filesystem.undo_last" else execute_plan(pending)
                 return RuntimeResponse(_format_action_result(result), "local_action", True, _action_metadata(result))
             self._pending_action_plan = None
+        if is_workspace_planning_intent(prompt):
+            outcome = build_workspace_proposal(prompt, base_dir=ROOT)
+            if isinstance(outcome, WorkspaceProposal):
+                self._pending_workspace_proposal = outcome
+                return RuntimeResponse(_format_workspace_proposal(outcome), "workspace_planning", True, _workspace_metadata(outcome, pending=True))
+            return RuntimeResponse(_format_workspace_result(outcome), "workspace_planning", True, _workspace_metadata(outcome))
 
         if is_multi_action_intent(prompt):
             outcome = build_multi_action_plan(prompt, base_dir=ROOT)

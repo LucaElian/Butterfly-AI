@@ -18,5 +18,46 @@
   "multi_actions": {
     "max_actions_per_plan": 25,
     "max_files_affected": 25
+  },
+  "workspace_planning": {
+    "max_depth": 2,
+    "max_files": 250,
+    "ignored_dirs": [
+      ".git",
+      ".venv",
+      "__pycache__",
+      ".pytest_cache",
+      ".mypy_cache",
+      ".ruff_cache",
+      "node_modules",
+      "dist",
+      "build",
+      "out",
+      "target",
+      ".butterfly"
+    ],
+    "protected_extensions": [
+      ".py",
+      ".cs",
+      ".js",
+      ".ts",
+      ".json",
+      ".toml",
+      ".yaml",
+      ".yml"
+    ],
+    "protected_names": [
+      "requirements*",
+      "pyproject*",
+      "package.json",
+      "README*"
+    ],
+    "project_markers": [
+      ".git",
+      "pyproject.toml",
+      "package.json",
+      "*.sln",
+      "*.csproj"
+    ]
   }
 }
