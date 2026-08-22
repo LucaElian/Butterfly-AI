@@ -3,12 +3,13 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 import json
 import re
+import time
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Callable
 
 from .config import BENCHMARKS_DIR, project_relpath, save_json
-from .dialogue_curriculum import DIALOGUE_CURRICULUM_NODES, dialogue_overlap_audit
+from .dialogue_curriculum import DIALOGUE_CURRICULUM_NODES, dialogue_overlap_audit, render_dialogue_model_prompt
 
 
 Generator = Callable[[str, list[tuple[str, str]]], str]
@@ -150,7 +151,7 @@ def _contains_any(text: str, group: tuple[str, ...]) -> bool:
     return any(_norm(term) in low for term in group)
 
 
-def _score_case(case: BrainDialogueCase, answer: str) -> dict[str, Any]:
+def score_brain_dialogue_answer(case: BrainDialogueCase, answer: str) -> dict[str, Any]:
     missing = [list(group) for group in case.required_groups if not _contains_any(answer, group)]
     forbidden_hits = [term for term in case.forbidden if _norm(term) in _norm(answer)]
     context_drop = bool(case.context_terms and not _contains_any(answer, case.context_terms))
@@ -165,24 +166,25 @@ def _score_case(case: BrainDialogueCase, answer: str) -> dict[str, Any]:
     }
 
 
+def _score_case(case: BrainDialogueCase, answer: str) -> dict[str, Any]:
+    return score_brain_dialogue_answer(case, answer)
+
+
 def _direct_prompt(history: list[tuple[str, str]], current_user_turn: str) -> str:
-    context = "".join(
-        f"User: {user}\nButterfly: {assistant}\n<END>\n"
-        for user, assistant in history[-4:]
-    )
-    return context + f"User: {current_user_turn}\nButterfly:"
+    user_side = render_dialogue_model_prompt(history, current_user_turn)
+    return f"User: {user_side}\nButterfly:"
 
 
-def _default_generator(max_new_tokens: int = 90) -> tuple[Generator, dict[str, Any]]:
+def _default_generator(max_new_tokens: int = 90, entry_version: str | None = None) -> tuple[Generator, dict[str, Any]]:
     from .checkpoint import load_entry
     from .generation import generate
-    from .registry import get_seed_entry
+    from .registry import get_entry, get_seed_entry
     from .runtime import _extract_neural_answer
     from .training.runtime import best_device
 
-    entry = get_seed_entry()
+    entry = get_entry(entry_version) if entry_version else get_seed_entry()
     if not entry:
-        raise FileNotFoundError("No ACTIVE/LAB Butterfly seed model.")
+        raise FileNotFoundError(f"No Butterfly model found for version {entry_version!r}.")
     device = best_device()
     model, _payload, tokenizer = load_entry(entry, device=device)
 
@@ -281,11 +283,12 @@ def run_brain_dialogue_benchmark(
     include_system_assisted: bool = True,
     save: bool = True,
     max_new_tokens: int = 90,
+    entry_version: str | None = None,
 ) -> dict[str, Any]:
     load_error = None
     if generator is None:
         try:
-            generator, loaded_info = _default_generator(max_new_tokens=max_new_tokens)
+            generator, loaded_info = _default_generator(max_new_tokens=max_new_tokens, entry_version=entry_version)
             model_info = model_info or loaded_info
         except Exception as exc:
             load_error = f"{type(exc).__name__}: {exc}"
@@ -339,7 +342,12 @@ def run_brain_dialogue_benchmark(
         "errors": [row for row in rows if not row["ok"]],
         "rows": rows,
     }
-    training_overlap = dialogue_overlap_audit()
+    brain_surfaces = []
+    for case in build_brain_dialogue_cases():
+        brain_surfaces.append((f"brain_dialogue:{case.case_id}:current", case.current_user_turn))
+        for index, turn in enumerate(case.history):
+            brain_surfaces.append((f"brain_dialogue:{case.case_id}:history:{index}", turn[0]))
+    training_overlap = dialogue_overlap_audit(extra_reserved_surfaces=brain_surfaces)
     exam_overlap = brain_dialogue_exam_overlap_audit()
     report = {
         "schema_version": 1,
@@ -356,13 +364,16 @@ def run_brain_dialogue_benchmark(
     if save:
         version = str((model_info or {}).get("model_version") or "unavailable")
         path = BENCHMARKS_DIR / f"brain-dialogue-baseline-brain-{version}.json"
+        if path.exists():
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            path = BENCHMARKS_DIR / f"brain-dialogue-current-brain-{version}-{stamp}.json"
         save_json(path, report)
         report["saved_path"] = project_relpath(path)
     return report
 
 
-def print_brain_dialogue_benchmark() -> int:
-    report = run_brain_dialogue_benchmark()
+def print_brain_dialogue_benchmark(*, entry_version: str | None = None, include_system_assisted: bool = True) -> int:
+    report = run_brain_dialogue_benchmark(entry_version=entry_version, include_system_assisted=include_system_assisted)
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0 if report["overlap_audit"].get("passed") else 1
 
@@ -372,5 +383,6 @@ __all__ = [
     "build_brain_dialogue_cases",
     "brain_dialogue_exam_overlap_audit",
     "run_brain_dialogue_benchmark",
+    "score_brain_dialogue_answer",
     "print_brain_dialogue_benchmark",
 ]

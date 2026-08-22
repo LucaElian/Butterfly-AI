@@ -290,10 +290,13 @@ def command_dialogue_stress(_args):
     raise SystemExit(print_dialogue_stress())
 
 
-def command_brain_dialogue_benchmark(_args):
+def command_brain_dialogue_benchmark(args):
     from .brain_dialogue_benchmark import print_brain_dialogue_benchmark
 
-    raise SystemExit(print_brain_dialogue_benchmark())
+    raise SystemExit(print_brain_dialogue_benchmark(
+        entry_version=args.version,
+        include_system_assisted=not args.no_system_assisted,
+    ))
 
 def command_runtime_smoke(_args):
     from .runtime_smoke import print_runtime_smoke
@@ -514,6 +517,8 @@ def build_parser():
     sp.set_defaults(func=command_dialogue_stress)
 
     sp = sub.add_parser("brain-dialogue-benchmark")
+    sp.add_argument("--version", default=None, help="Evaluate a specific registered brain version instead of the current seed.")
+    sp.add_argument("--no-system-assisted", action="store_true", help="Skip system-assisted dialogue benchmark in the JSON report.")
     sp.set_defaults(func=command_brain_dialogue_benchmark)
 
     sp = sub.add_parser("utility-smoke")

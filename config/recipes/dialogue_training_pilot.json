@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "name": "dialogue_training_pilot",
+  "objective": "Pilot real brain-only multi-turn dialogue learning without changing autonomy or promotion rules.",
+  "focus_metrics": [
+    "conversation_component"
+  ],
+  "protected_metrics": [
+    "instruction_format_component",
+    "epistemic_dialogue_component",
+    "intent_routing_component",
+    "comprehension_component",
+    "semantic_component",
+    "language_component",
+    "robustness_component",
+    "contrastive_component",
+    "coherence_component",
+    "repetition_component",
+    "binding_component",
+    "arithmetic_component"
+  ],
+  "lab_acceptance": {
+    "allow_critical_repair": true,
+    "critical_categories": [
+      "conversation"
+    ],
+    "max_focus_regression": 0.01
+  },
+  "training_stages": [
+    {
+      "name": "dialogue_training_pilot_v1",
+      "skills": [
+        {
+          "name": "dialogue_curriculum",
+          "train_limit": 172,
+          "valid_limit": 44
+        }
+      ],
+      "max_epochs": 1,
+      "lr": 4e-06,
+      "batch_size": 4,
+      "seq_len": 384,
+      "patience": 1,
+      "min_delta": 0.001,
+      "weight_decay": 0.05,
+      "frozen_first_blocks": 3
+    }
+  ]
+}

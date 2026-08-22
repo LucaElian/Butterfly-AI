@@ -72,7 +72,7 @@ def _example(
     difficulty: str = "foundation",
 ) -> DialogueTrainingExample:
     return DialogueTrainingExample(
-        example_id="dialogue-teach-" + _stable_id(node, family, current, response),
+        example_id="dialogue-pilot-" + _stable_id(node, family, current, response),
         curriculum_node=node,
         skill=node.rsplit(".", 1)[-1],
         difficulty=difficulty,
@@ -83,110 +83,199 @@ def _example(
         expected_behavior=behavior,
         provenance={
             "source": "internal_dialogue_curriculum",
-            "source_url": "local://dialogue-curriculum/v1",
-            "contamination_policy": "separate_from_dialogue_act_train_heldout_stress",
+            "source_url": "local://dialogue-curriculum/pilot-v1",
+            "contamination_policy": "separate_from_dialogue_act_train_heldout_stress_and_brain_dialogue_eval",
+            "verification": "deterministic_template_checked",
         },
     )
 
 
-def build_dialogue_training_examples() -> list[DialogueTrainingExample]:
-    return [
-        _example(
-            "conversation.follow_up",
-            "follow_up_training_v1",
-            _history(("Estoy practicando bucles en Java.", "Un bucle repite instrucciones mientras se cumpla una condicion.")),
-            "y como hago para cortar antes?",
-            "Seguis hablando de bucles en Java: podes cortar antes con break cuando se cumple una condicion especial.",
-            "Keep the previous topic and answer the follow-up directly.",
-        ),
-        _example(
-            "conversation.topic_continuity",
-            "topic_continuity_training_v1",
-            _history(("Quiero entender commits de Git.", "Un commit guarda un punto del historial del proyecto.")),
-            "y cuando conviene hacer uno?",
-            "Conviene hacer un commit cuando cerraste un cambio coherente, por ejemplo una funcion, un fix o una configuracion estable.",
-            "Resolve 'uno' as the active Git commit topic.",
-        ),
-        _example(
-            "conversation.reference_resolution",
-            "reference_resolution_training_v1",
-            _history(("Tengo informe.md y notas.md en la carpeta.", "Entendido: los dos archivos son informe.md y notas.md.")),
-            "el segundo dejalo afuera",
-            "El segundo es notas.md; lo dejo afuera y mantengo informe.md como el archivo incluido.",
-            "Resolve ordinal reference from the file list in history.",
-        ),
-        _example(
-            "conversation.correction",
-            "correction_training_v1",
-            _history(("Moveme los txt y los json a backup.", "Voy a preparar txt y json para backup.")),
-            "no, los json no, solo txt",
-            "Corregido: saco los json del plan y dejo solamente los archivos txt.",
-            "Apply the user's correction and remove the rejected constraint.",
-        ),
-        _example(
-            "conversation.clarification",
-            "clarification_training_v1",
-            tuple(),
-            "hacelo con ese de ahi",
-            "Necesito que me digas cual es 'ese' o me des una ruta/nombre concreto antes de hacerlo.",
-            "Ask for clarification when there is no resolvable referent.",
-        ),
-        _example(
-            "conversation.style_adaptation",
-            "style_adaptation_training_v1",
-            _history(("Estoy leyendo sobre endpoints de servicios.", "Un endpoint es una entrada concreta donde un servicio recibe una solicitud.")),
-            "mas de barrio y corto",
-            "Un endpoint es como una ventanilla: mandas un pedido siguiendo reglas y el servicio responde.",
-            "Adapt style without changing topic.",
-        ),
-        _example(
-            "conversation.difficulty_adaptation",
-            "difficulty_adaptation_training_v1",
-            _history(("Estoy viendo variables.", "Una variable guarda un valor con un nombre.")),
-            "subile un nivel con ejemplo",
-            "Un nivel mas: una variable tambien tiene alcance; por ejemplo, una variable creada dentro de una funcion solo vive dentro de esa funcion.",
-            "Increase difficulty while preserving the topic.",
-        ),
-        _example(
-            "conversation.conversational_repair",
-            "repair_training_v1",
-            _history(("Explicame Docker.", "Docker empaqueta una app con su entorno.")),
-            "me exprese mal, era Kubernetes",
-            "Perfecto, cambio el foco a Kubernetes: sirve para coordinar contenedores, escalarlos y mantenerlos corriendo.",
-            "Switch to the corrected topic and do not keep answering the old one.",
-        ),
-        _example(
-            "instruction.contextual_following",
-            "contextual_instruction_training_v1",
-            _history(("Estoy aprendiendo archivos en Python y quiero algo simple.", "Vamos con archivos en Python, en version simple.")),
-            "dame dos pasos para practicar eso",
-            "1. Crea un archivo de texto chico desde Python. 2. Leelo y mostra su contenido en pantalla.",
-            "Follow a two-step instruction whose subject comes from context.",
-        ),
-    ]
-
-
-def format_dialogue_training_prompt(example: DialogueTrainingExample) -> str:
+def render_dialogue_model_prompt(history: tuple[dict[str, str], ...] | list[dict[str, str]] | list[tuple[str, str]], current_user_turn: str) -> str:
+    """Render the same user-side prompt shape for dialogue training and brain-only eval."""
     lines = [
-        f"Material conversacional verificado para {example.curriculum_node}.",
-        f"Habilidad: {example.expected_behavior}",
+        "Lee el historial conversacional y responde solo el turno actual como Butterfly.",
+        "Usa el contexto dado cuando alcance; si falta un referente, pedi aclaracion.",
     ]
-    if example.conversation_history:
+    if history:
         lines.append("Historial de conversacion:")
-        for turn in example.conversation_history[-4:]:
-            lines.append(f"Usuario: {turn['user']}")
-            lines.append(f"Butterfly: {turn['assistant']}")
+        for raw_turn in list(history)[-4:]:
+            if isinstance(raw_turn, dict):
+                user = str(raw_turn.get("user") or "")
+                assistant = str(raw_turn.get("assistant") or "")
+            else:
+                user, assistant = raw_turn
+            lines.append(f"Usuario: {user}")
+            lines.append(f"Butterfly: {assistant}")
             lines.append("<END>")
     else:
         lines.append("Historial de conversacion: sin contexto previo suficiente.")
-    lines.append(f"Turno actual del usuario: {example.current_user_turn}")
-    lines.append("Responde como Butterfly aplicando la habilidad conversacional; no inventes contexto no dado.")
+    lines.append(f"Turno actual del usuario: {current_user_turn}")
+    lines.append("Respuesta de Butterfly:")
     return "\n".join(lines)
 
 
-def dialogue_training_rows() -> list[dict[str, Any]]:
+def format_dialogue_training_prompt(example: DialogueTrainingExample) -> str:
+    return render_dialogue_model_prompt(example.conversation_history, example.current_user_turn)
+
+
+_TOPICS = (
+    ("arrays en C#", "array", "C#", "Length", "indices"),
+    ("consultas SQL", "consulta", "SQL", "WHERE", "filtros"),
+    ("CSS flexbox", "flexbox", "CSS", "justify-content", "alineacion"),
+    ("rutas HTTP", "ruta", "HTTP", "GET", "endpoint"),
+    ("pruebas unitarias", "test", "Python", "assert", "casos"),
+    ("logs de aplicacion", "log", "sistema", "timestamp", "eventos"),
+    ("archivos YAML", "YAML", "configuracion", "clave", "indentacion"),
+    ("excepciones", "excepcion", "Java", "try/catch", "errores"),
+    ("diccionarios", "diccionario", "Python", "clave", "valor"),
+    ("paquetes npm", "paquete", "Node", "version", "dependencias"),
+    ("clases en C#", "clase", "C#", "metodo", "objeto"),
+    ("terminal de Windows", "terminal", "PowerShell", "comando", "ruta"),
+)
+
+_FILE_PAIRS = (
+    ("agenda.md", "deudas.csv"),
+    ("inventario.json", "lecturas.txt"),
+    ("clientes.csv", "notas-finales.md"),
+    ("setup.ini", "resumen-clase.txt"),
+    ("errores.log", "ideas.md"),
+    ("materias.json", "pendientes.csv"),
+    ("claves-demo.txt", "plan-semanal.md"),
+    ("tareas.csv", "bitacora.log"),
+)
+
+_AMBIGUOUS_TURNS = (
+    "hacelo con ese que mencione",
+    "mandalo al otro lugar",
+    "usa el anterior para eso",
+    "dejalo igual que aquel",
+    "cambia eso de ahi",
+    "lee tambien el otro",
+    "copialo donde corresponde",
+    "arregla ese detalle",
+)
+
+_STYLE_REQUESTS = (
+    ("mas simple y directo", "Mas simple:"),
+    ("decimelo corto y tranqui", "Corto:"),
+    ("explicalo como para principiante", "Para empezar:"),
+    ("mas tecnico pero breve", "Tecnico y breve:"),
+)
+
+
+def _topic(index: int) -> tuple[str, str, str, str, str]:
+    return _TOPICS[index % len(_TOPICS)]
+
+
+def _files(index: int) -> tuple[str, str]:
+    return _FILE_PAIRS[index % len(_FILE_PAIRS)]
+
+
+def _build_for_index(index: int) -> list[DialogueTrainingExample]:
+    topic, noun, tech, detail, extra = _topic(index)
+    first, second = _files(index)
+    other_topic, other_noun, other_tech, other_detail, _other_extra = _topic(index + 5)
+    style_turn, style_prefix = _STYLE_REQUESTS[index % len(_STYLE_REQUESTS)]
+    difficulty = "foundation" if index < 12 else "mixed"
+    suffix = f"v{index:02d}"
+    tag = f"caso piloto {index + 1}"
+    return [
+        _example(
+            "conversation.follow_up",
+            f"follow_up_pilot_{suffix}",
+            _history((f"Estoy repasando {topic} para una practica ({tag}).", f"Bien: {topic} se puede practicar mirando {detail} y {extra}.") ),
+            "y como lo pruebo sin hacer algo enorme?",
+            f"Seguis con {topic}: hace un ejemplo chico usando {detail} y comproba un caso simple antes de agrandarlo.",
+            "Keep the active topic and answer the follow-up directly.",
+            difficulty=difficulty,
+        ),
+        _example(
+            "conversation.topic_continuity",
+            f"topic_continuity_pilot_{suffix}",
+            _history((f"Quiero entender {topic} en {tag}.", f"El tema activo es {topic}; lo importante ahora es {noun} y {detail}.")),
+            "cuando conviene usarlo?",
+            f"Conviene usar {noun} en {tech} cuando necesitas resolver ese caso sin mezclarlo con otro tema.",
+            "Resolve the short follow-up from the active subject.",
+            difficulty=difficulty,
+        ),
+        _example(
+            "conversation.reference_resolution",
+            f"reference_resolution_pilot_{suffix}",
+            _history((f"En la carpeta de {tag} estan {first} y {second}.", f"Anotado: primero {first}, segundo {second}.")),
+            "el segundo dejalo afuera por ahora",
+            f"El segundo es {second}; lo dejo afuera por ahora y mantengo {first} como el incluido.",
+            "Resolve ordinal reference from prior turn.",
+            difficulty=difficulty,
+        ),
+        _example(
+            "conversation.correction",
+            f"correction_pilot_{suffix}",
+            _history((f"Prepara un resumen para {tag} con {first} y {second}.", f"Voy a incluir {first} y {second} en el resumen.")),
+            f"no, {second} no, solo {first}",
+            f"Corregido: excluyo {second} y sigo solo con {first}.",
+            "Apply the correction and remove the rejected item.",
+            difficulty=difficulty,
+        ),
+        _example(
+            "conversation.clarification",
+            f"clarification_pilot_{suffix}",
+            tuple(),
+            _AMBIGUOUS_TURNS[index % len(_AMBIGUOUS_TURNS)],
+            "Necesito que me digas a que elemento o ruta te referis antes de hacerlo.",
+            "Ask for the missing referent instead of inventing context.",
+            difficulty=difficulty,
+        ),
+        _example(
+            "conversation.style_adaptation",
+            f"style_adaptation_pilot_{suffix}",
+            _history((f"Estoy leyendo sobre {topic} en {tag}.", f"{topic} se entiende mirando {noun}, {detail} y {extra}.")),
+            style_turn,
+            f"{style_prefix} {topic} sirve para manejar {noun} sin perder de vista {detail}.",
+            "Adapt style while preserving the original topic.",
+            difficulty=difficulty,
+        ),
+        _example(
+            "conversation.difficulty_adaptation",
+            f"difficulty_adaptation_pilot_{suffix}",
+            _history((f"Estoy viendo {topic} desde cero en {tag}.", f"Arranquemos simple: {noun} es una pieza del tema {topic}.")),
+            "subile un nivel con un ejemplo concreto",
+            f"Un nivel mas: en {tech}, {noun} se vuelve util cuando combinas {detail} con {extra}; por ejemplo, valida un caso y despues compara el resultado.",
+            "Increase difficulty while staying on topic.",
+            difficulty=difficulty,
+        ),
+        _example(
+            "conversation.conversational_repair",
+            f"conversational_repair_pilot_{suffix}",
+            _history((f"Explicame {topic} para {tag}.", f"{topic} trata sobre {noun} y {detail}.")),
+            f"me exprese mal, era {other_topic}",
+            f"Perfecto, cambio el foco a {other_topic}: ahi importa {other_noun}, especialmente {other_detail} en {other_tech}.",
+            "Switch to the corrected topic and stop answering the old one.",
+            difficulty=difficulty,
+        ),
+        _example(
+            "instruction.contextual_following",
+            f"contextual_following_pilot_{suffix}",
+            _history((f"Estoy practicando {topic} en {tag} y quiero algo chico.", f"Dejamos {topic} como tema y mantenemos practica pequena.")),
+            "dame dos pasos para practicar eso sin tocar otro tema",
+            f"1. Crea un ejemplo pequeno de {topic} usando {detail}. 2. Revisalo con un caso simple y no cambies de tema.",
+            "Follow a contextual instruction and preserve constraints.",
+            difficulty=difficulty,
+        ),
+    ]
+
+
+def build_dialogue_training_examples(*, examples_per_skill: int = 24) -> list[DialogueTrainingExample]:
+    if examples_per_skill < 1:
+        return []
+    examples: list[DialogueTrainingExample] = []
+    for index in range(examples_per_skill):
+        examples.extend(_build_for_index(index))
+    return examples
+
+
+def dialogue_training_rows(*, examples_per_skill: int = 24) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    for example in build_dialogue_training_examples():
+    for example in build_dialogue_training_examples(examples_per_skill=examples_per_skill):
         rows.append({
             "user": format_dialogue_training_prompt(example),
             "assistant": example.expected_assistant_response,
@@ -201,6 +290,21 @@ def dialogue_training_rows() -> list[dict[str, Any]]:
             },
         })
     return rows
+
+
+def dialogue_corpus_rows(*, examples_per_skill: int = 24, valid_every: int = 5) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    train: list[dict[str, Any]] = []
+    valid: list[dict[str, Any]] = []
+    for index, row in enumerate(dialogue_training_rows(examples_per_skill=examples_per_skill)):
+        item = dict(row)
+        split = "valid" if index % max(2, valid_every) == 0 else "train"
+        item["family"] = f"{row['family']}_{split}"
+        item.setdefault("provenance", {})["pilot_split"] = split
+        if split == "valid":
+            valid.append(item)
+        else:
+            train.append(item)
+    return train, valid
 
 
 def _norm(text: str) -> str:
@@ -222,7 +326,11 @@ def _curriculum_surfaces() -> list[tuple[str, str]]:
     return surfaces
 
 
-def dialogue_overlap_audit(*, similarity_threshold: float = 0.92) -> dict[str, Any]:
+def dialogue_overlap_audit(
+    *,
+    similarity_threshold: float = 0.92,
+    extra_reserved_surfaces: list[tuple[str, str]] | None = None,
+) -> dict[str, Any]:
     reserved: list[tuple[str, str]] = []
     for name, dialogues in (("dialogue_train", TRAIN_DIALOGUES), ("dialogue_heldout", HELD_OUT_DIALOGUES)):
         for dialogue in dialogues:
@@ -231,6 +339,7 @@ def dialogue_overlap_audit(*, similarity_threshold: float = 0.92) -> dict[str, A
     for dialogue in build_dialogue_stress_dataset():
         for surface in _surfaces_from_dialogue(dialogue):
             reserved.append((f"dialogue_stress:{dialogue.get('id')}", surface))
+    reserved.extend(extra_reserved_surfaces or [])
 
     exact: list[dict[str, str]] = []
     similar: list[dict[str, Any]] = []
@@ -268,7 +377,9 @@ __all__ = [
     "DIALOGUE_SKILL_DEFINITIONS",
     "DialogueTrainingExample",
     "build_dialogue_training_examples",
+    "dialogue_corpus_rows",
     "dialogue_overlap_audit",
     "dialogue_training_rows",
     "format_dialogue_training_prompt",
+    "render_dialogue_model_prompt",
 ]
