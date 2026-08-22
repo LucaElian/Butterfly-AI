@@ -14,6 +14,7 @@ from typing import Any, Callable
 from ..config import CONFIG_DIR, load_json
 from ..memory import MemoryStore
 from .curriculum_graph import choose_next, load_seed, mark_material
+from ..dialogue_curriculum import DIALOGUE_SKILL_DEFINITIONS
 
 
 CONFIG_PATH = CONFIG_DIR / "teacher.json"
@@ -60,6 +61,15 @@ SUPPORTED_TARGETS: dict[str, dict[str, str]] = {
     "ai.tokens": {"dynamic_family": "token", "title": "tokens and tokenization"},
     "ai.datasets": {"dynamic_family": "dataset", "title": "datasets"},
     "ai.training_epochs": {"dynamic_family": "epoch", "title": "epochs in model training"},
+    "conversation.follow_up": {"dynamic_family": "dialogue_follow_up", "title": "follow-up questions"},
+    "conversation.topic_continuity": {"dynamic_family": "dialogue_topic_continuity", "title": "topic continuity"},
+    "conversation.reference_resolution": {"dynamic_family": "dialogue_reference", "title": "reference resolution"},
+    "conversation.correction": {"dynamic_family": "dialogue_correction", "title": "user corrections"},
+    "conversation.clarification": {"dynamic_family": "dialogue_clarification", "title": "clarifying ambiguous context"},
+    "conversation.style_adaptation": {"dynamic_family": "dialogue_style", "title": "style adaptation"},
+    "conversation.difficulty_adaptation": {"dynamic_family": "dialogue_difficulty", "title": "difficulty adaptation"},
+    "conversation.conversational_repair": {"dynamic_family": "dialogue_repair", "title": "conversational repair"},
+    "instruction.contextual_following": {"dynamic_family": "dialogue_contextual_instruction", "title": "contextual instruction following"},
 }
 
 FAMILY_TO_NODE = {
@@ -356,7 +366,38 @@ def select_teacher_targets(
     return targets[: int(limit)]
 
 
+
+def _is_dialogue_target(target: TeacherTarget) -> bool:
+    return target.curriculum_node in DIALOGUE_SKILL_DEFINITIONS
+
+
+def _dialogue_reserved_surfaces() -> set[str]:
+    from ..dialogue_dataset import HELD_OUT_DIALOGUES, TRAIN_DIALOGUES
+    from ..dialogue_stress import build_dialogue_stress_dataset
+    from .evaluator import normalize_surface
+
+    surfaces: set[str] = set()
+    for dialogue in [*TRAIN_DIALOGUES, *HELD_OUT_DIALOGUES, *build_dialogue_stress_dataset()]:
+        for turn in dialogue.get("turns") or []:
+            value = str(turn.get("user") or "").strip()
+            if value:
+                surfaces.add(normalize_surface(value))
+    return surfaces
+
+
+def _dialogue_family_instruction(target: TeacherTarget) -> str:
+    definition = DIALOGUE_SKILL_DEFINITIONS.get(target.curriculum_node, "Teach safe multi-turn conversation.")
+    return (
+        f"Habilidad: {definition} "
+        "Cada lesson debe incluir history como lista de turnos previos con user y assistant, "
+        "current_user_turn como el nuevo mensaje, expected_behavior como regla breve, "
+        "y expected_assistant_response como respuesta modelo. No conviertas el caso en prompt aislado. "
+        "Si falta contexto, la respuesta debe pedir aclaracion; si hay contexto, debe usarlo sin inventar datos."
+    )
+
 def _family_instruction(target: TeacherTarget) -> str:
+    if _is_dialogue_target(target):
+        return _dialogue_family_instruction(target)
     rules = {
         "two_steps": (
             "Cada task debe pedir exactamente dos pasos numerados para una accion concreta, sin repetir la consigna. "
@@ -374,6 +415,21 @@ def _family_instruction(target: TeacherTarget) -> str:
 
 
 def _prompt(target: TeacherTarget, count: int) -> str:
+    if _is_dialogue_target(target):
+        return (
+            "Genera material de estudio conversacional para un modelo chico llamado ButterflyAI. "
+            "No copies benchmarks, stress tests ni frases exactas conocidas. Crea variaciones nuevas y cortas. "
+            "Responde SOLO JSON valido, sin markdown.\n"
+            "Formato: {\"lessons\":[{\"history\":[{\"user\":str,\"assistant\":str}],\"current_user_turn\":str,\"expected_behavior\":str,\"expected_assistant_response\":str}]}\n"
+            f"Cantidad: {int(count)}\n"
+            f"curriculum_node fijo: {target.curriculum_node}\n"
+            f"dynamic_family fijo: {target.dynamic_family}\n"
+            f"Tema: {target.title}\n"
+            f"Regla de familia: {_family_instruction(target)}\n"
+            "Reglas: history debe ser necesario para responder; current_user_turn no debe entenderse completamente aislado salvo casos de aclaracion; "
+            "expected_assistant_response debe ser breve, natural y no factual salvo que el historial lo permita. "
+            "Usa espanol claro y ASCII basico."
+        )
     return (
         "Genera material de estudio para un modelo chico llamado ButterflyAI. "
         "No copies benchmarks ni preguntas exactas conocidas. Crea variaciones nuevas, cortas y entrenables. "
@@ -460,18 +516,85 @@ def research_packet_teacher_prompt(packet: Any, count: int) -> str:
         f"{claim_text}\n"
         "Cada lesson y result debe apoyarse solo en esas claims."
     )
-def parse_teacher_lessons(text: str, target: TeacherTarget, *, max_lesson_chars: int = 720) -> list[dict[str, str]]:
+def _parse_dialogue_teacher_lessons(items: list[Any], target: TeacherTarget, *, max_lesson_chars: int) -> list[dict[str, Any]]:
+    from ..dialogue_curriculum import DialogueTrainingExample, format_dialogue_training_prompt
+    from .evaluator import normalize_surface
+
+    reserved = _dialogue_reserved_surfaces()
+    lessons: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        raw_history = item.get("history") or item.get("conversation_history") or []
+        if not isinstance(raw_history, list):
+            continue
+        history: list[dict[str, str]] = []
+        for turn in raw_history[-4:]:
+            if not isinstance(turn, dict):
+                continue
+            user = _clean(turn.get("user"))
+            assistant = _clean(turn.get("assistant"))
+            if user and assistant:
+                history.append({"user": user[:260], "assistant": assistant[:360]})
+        current = _clean(item.get("current_user_turn") or item.get("current") or item.get("task"))
+        behavior = _clean(item.get("expected_behavior") or item.get("lesson"))
+        response = _clean(item.get("expected_assistant_response") or item.get("result"))
+        if len(current) < 6 or len(behavior) < 18 or len(response) < 8:
+            continue
+        if target.curriculum_node != "conversation.clarification" and not history:
+            continue
+        surfaces = [current, *[turn["user"] for turn in history]]
+        if any(normalize_surface(surface) in reserved for surface in surfaces):
+            continue
+        if any(_looks_repeated(value) for value in [current, behavior, response]):
+            continue
+        signature = _stable_id(target.curriculum_node, target.dynamic_family, current, behavior, response)
+        if signature in seen:
+            continue
+        seen.add(signature)
+        example = DialogueTrainingExample(
+            example_id="teacher-dialogue-" + signature,
+            curriculum_node=target.curriculum_node,
+            skill=target.curriculum_node.rsplit(".", 1)[-1],
+            difficulty="teacher",
+            family=target.dynamic_family,
+            conversation_history=tuple(history),
+            current_user_turn=current[:360],
+            expected_assistant_response=response[:360],
+            expected_behavior=behavior[: int(max_lesson_chars)],
+            provenance={
+                "source": "ollama_teacher",
+                "source_url": "local://ollama/dialogue-teacher",
+                "contamination_policy": "dialogue_act_benchmark_surfaces_filtered",
+            },
+        )
+        lessons.append({
+            "task": current[:360],
+            "lesson": behavior[: int(max_lesson_chars)],
+            "result": response[:360],
+            "curriculum_node": target.curriculum_node,
+            "dynamic_family": target.dynamic_family,
+            "signature": signature,
+            "dialogue_training_example": example.to_dict() | {"prompt": format_dialogue_training_prompt(example)},
+        })
+    return lessons
+
+
+def parse_teacher_lessons(text: str, target: TeacherTarget, *, max_lesson_chars: int = 720) -> list[dict[str, Any]]:
     payload = _extract_json(text)
     items = payload.get("lessons") if isinstance(payload, dict) else payload
     if not isinstance(items, list):
         raise RuntimeError("Teacher response must contain a lessons array.")
+    if _is_dialogue_target(target):
+        return _parse_dialogue_teacher_lessons(items, target, max_lesson_chars=max_lesson_chars)
 
     from .evaluator import benchmark_surface_prompts, normalize_surface
     from .study_exam import study_surface_prompts
 
     held_out = set(benchmark_surface_prompts())
     held_out |= {normalize_surface(prompt) for prompt in study_surface_prompts()}
-    lessons: list[dict[str, str]] = []
+    lessons: list[dict[str, Any]] = []
     seen: set[str] = set()
     for item in items:
         if not isinstance(item, dict):
@@ -575,32 +698,37 @@ def _existing_teacher_signatures(store: MemoryStore) -> set[str]:
     return signatures
 
 
-def _context(lesson: dict[str, str], cfg: dict[str, Any]) -> str:
+def _context(lesson: dict[str, Any], cfg: dict[str, Any]) -> str:
     model = str(cfg.get("model") or DEFAULT_CONFIG["model"])
-    return json.dumps(
-        {
-            "context": "Teacher-generated local practice packet. Accepted only as training material after Butterfly gates validate behavior.",
-            "curriculum_node": lesson["curriculum_node"],
-            "dynamic_family": lesson["dynamic_family"],
-            "source": "ollama_teacher",
-            "source_url": f"local://ollama/{model}",
-            "source_title": f"Ollama teacher model {model}",
-            "teacher_provider": "ollama",
-            "teacher_model": model,
-            "teacher_signature": lesson["signature"],
-        },
-        ensure_ascii=False,
-    )
+    payload = {
+        "context": "Teacher-generated local practice packet. Accepted only as training material after Butterfly gates validate behavior.",
+        "curriculum_node": lesson["curriculum_node"],
+        "dynamic_family": lesson["dynamic_family"],
+        "source": "ollama_teacher",
+        "source_url": f"local://ollama/{model}",
+        "source_title": f"Ollama teacher model {model}",
+        "teacher_provider": "ollama",
+        "teacher_model": model,
+        "teacher_signature": lesson["signature"],
+    }
+    if lesson.get("dialogue_training_example"):
+        payload["dialogue_training_example"] = lesson["dialogue_training_example"]
+        payload["context"] = "Teacher-generated verified multi-turn dialogue practice packet. It teaches conversational behavior, not factual authority."
+    return json.dumps(payload, ensure_ascii=False)
 
 
-def _actions(lesson: dict[str, str], cfg: dict[str, Any]) -> list[dict[str, str]]:
-    return [{
+def _actions(lesson: dict[str, Any], cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    action = {
         "type": "teacher_learning_material",
         "curriculum_node": lesson["curriculum_node"],
         "dynamic_family": lesson["dynamic_family"],
         "source": "ollama_teacher",
         "teacher_model": str(cfg.get("model") or DEFAULT_CONFIG["model"]),
-    }]
+    }
+    if lesson.get("dialogue_training_example"):
+        action["type"] = "teacher_dialogue_learning_material"
+        action["dialogue_representation"] = "multi_turn_history_current_turn_expected_response"
+    return [action]
 
 
 def install_teacher_lessons(

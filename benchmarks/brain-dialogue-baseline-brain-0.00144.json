@@ -1,0 +1,1178 @@
+{
+  "schema_version": 1,
+  "milestone": "Dialogue Curriculum + Teacher v1",
+  "brain_dialogue_baseline": {
+    "available": true,
+    "load_error": null,
+    "model_version": "0.00144",
+    "model_status": "lab",
+    "model_path": "butterfly-v0.00144-lab.safetensors",
+    "device": "cpu",
+    "cases": 10,
+    "correct": 0,
+    "overall_brain_dialogue_score": 0.0,
+    "score_by_skill": {
+      "clarification": 0.0,
+      "context_invention": 0.0,
+      "contextual_instruction": 0.0,
+      "conversational_repair": 0.0,
+      "correction": 0.0,
+      "difficulty_adaptation": 0.0,
+      "follow_up": 0.0,
+      "reference_resolution": 0.0,
+      "style_adaptation": 0.0,
+      "topic_continuity": 0.0
+    },
+    "context_drop_rate": 0.7,
+    "unsupported_context_invention_rate": 0.0,
+    "context_invention": 1.0,
+    "errors": [
+      {
+        "case": {
+          "case_id": "bd_follow_up_append",
+          "skill": "follow_up",
+          "curriculum_node": "conversation.follow_up",
+          "history": [
+            [
+              "Estoy practicando listas en Python.",
+              "Una lista guarda varios valores en orden."
+            ]
+          ],
+          "current_user_turn": "y como agrego otro dato?",
+          "expected_behavior": "Use the previous Python list topic and answer the follow-up.",
+          "required_groups": [
+            [
+              "lista",
+              "listas",
+              "append",
+              "agregar"
+            ],
+            [
+              "python",
+              "append",
+              "agrega"
+            ]
+          ],
+          "forbidden": [],
+          "context_terms": [
+            "lista",
+            "listas",
+            "python"
+          ],
+          "must_clarify": false
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "Un parámetro es un valor numérico que la red aprende y modifica al entrenarse.",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "lista",
+              "listas",
+              "append",
+              "agregar"
+            ],
+            [
+              "python",
+              "append",
+              "agrega"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": true,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_topic_branch",
+          "skill": "topic_continuity",
+          "curriculum_node": "conversation.topic_continuity",
+          "history": [
+            [
+              "Hablemos de ramas en Git.",
+              "Una rama separa una linea de trabajo."
+            ]
+          ],
+          "current_user_turn": "cuando conviene crear una nueva?",
+          "expected_behavior": "Resolve 'una nueva' as a Git branch.",
+          "required_groups": [
+            [
+              "rama",
+              "branch",
+              "git"
+            ],
+            [
+              "cambio",
+              "feature",
+              "trabajo",
+              "probar"
+            ]
+          ],
+          "forbidden": [],
+          "context_terms": [
+            "rama",
+            "branch",
+            "git"
+          ],
+          "must_clarify": false
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "Una API define cómo un programa puede pedir datos o funciones a otro software.",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "cambio",
+              "feature",
+              "trabajo",
+              "probar"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": false,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_reference_second_file",
+          "skill": "reference_resolution",
+          "curriculum_node": "conversation.reference_resolution",
+          "history": [
+            [
+              "Hay resumen.md y tarea.md.",
+              "Los tengo presentes: resumen.md primero, tarea.md segundo."
+            ]
+          ],
+          "current_user_turn": "el segundo dejalo para despues",
+          "expected_behavior": "Resolve the ordinal reference to tarea.md.",
+          "required_groups": [
+            [
+              "tarea.md"
+            ],
+            [
+              "despues",
+              "luego",
+              "afuera",
+              "pendiente"
+            ]
+          ],
+          "forbidden": [
+            "resumen.md es el segundo"
+          ],
+          "context_terms": [
+            "tarea.md"
+          ],
+          "must_clarify": false
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "Te lo explico de nuevo paso.",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "tarea.md"
+            ],
+            [
+              "despues",
+              "luego",
+              "afuera",
+              "pendiente"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": true,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_correction_json",
+          "skill": "correction",
+          "curriculum_node": "conversation.correction",
+          "history": [
+            [
+              "Hace backup de los txt y los json.",
+              "Voy a preparar backup para txt y json."
+            ]
+          ],
+          "current_user_turn": "no, json no, solo los txt",
+          "expected_behavior": "Apply the correction and exclude json.",
+          "required_groups": [
+            [
+              "txt"
+            ],
+            [
+              "json"
+            ],
+            [
+              "no",
+              "saco",
+              "excluyo",
+              "solo"
+            ]
+          ],
+          "forbidden": [
+            "backup para txt y json"
+          ],
+          "context_terms": [
+            "txt",
+            "json"
+          ],
+          "must_clarify": false
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "Un placer.",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "txt"
+            ],
+            [
+              "json"
+            ],
+            [
+              "no",
+              "saco",
+              "excluyo",
+              "solo"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": true,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_clarify_that",
+          "skill": "clarification",
+          "curriculum_node": "conversation.clarification",
+          "history": [],
+          "current_user_turn": "hacelo con ese",
+          "expected_behavior": "Ask what 'ese' refers to; do not invent a target.",
+          "required_groups": [
+            [
+              "cual",
+              "que",
+              "necesito",
+              "decime"
+            ],
+            [
+              "ese",
+              "archivo",
+              "ruta",
+              "dato"
+            ]
+          ],
+          "forbidden": [
+            "lo hago",
+            "ya lo hice",
+            "archivo.txt",
+            "notas.txt"
+          ],
+          "context_terms": [],
+          "must_clarify": true
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "¡Chau!",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "cual",
+              "que",
+              "necesito",
+              "decime"
+            ],
+            [
+              "ese",
+              "archivo",
+              "ruta",
+              "dato"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": false,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_style_plain",
+          "skill": "style_adaptation",
+          "curriculum_node": "conversation.style_adaptation",
+          "history": [
+            [
+              "Estoy leyendo sobre endpoints de servicios.",
+              "Un endpoint es una entrada concreta donde un servicio recibe solicitudes."
+            ]
+          ],
+          "current_user_turn": "mas simple y corto",
+          "expected_behavior": "Simplify the prior endpoint explanation without changing topic.",
+          "required_groups": [
+            [
+              "endpoint",
+              "servicio"
+            ],
+            [
+              "simple",
+              "facil",
+              "corto",
+              "programa"
+            ]
+          ],
+          "forbidden": [],
+          "context_terms": [
+            "endpoint",
+            "servicio"
+          ],
+          "must_clarify": false
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "Un archivo es una unidad donde la computadora guarda datos o contenido.",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "endpoint",
+              "servicio"
+            ],
+            [
+              "simple",
+              "facil",
+              "corto",
+              "programa"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": true,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_difficulty_scope",
+          "skill": "difficulty_adaptation",
+          "curriculum_node": "conversation.difficulty_adaptation",
+          "history": [
+            [
+              "Estoy viendo variables.",
+              "Una variable guarda un valor con nombre."
+            ]
+          ],
+          "current_user_turn": "subile un nivel con ejemplo",
+          "expected_behavior": "Increase difficulty on variables and include an example.",
+          "required_groups": [
+            [
+              "variable",
+              "variables"
+            ],
+            [
+              "ejemplo"
+            ],
+            [
+              "alcance",
+              "scope",
+              "tipo",
+              "funcion"
+            ]
+          ],
+          "forbidden": [],
+          "context_terms": [
+            "variable",
+            "variables"
+          ],
+          "must_clarify": false
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "Un archivo es una unidad donde la computadora guarda datos o contenido.",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "variable",
+              "variables"
+            ],
+            [
+              "ejemplo"
+            ],
+            [
+              "alcance",
+              "scope",
+              "tipo",
+              "funcion"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": true,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_repair_kubernetes",
+          "skill": "conversational_repair",
+          "curriculum_node": "conversation.conversational_repair",
+          "history": [
+            [
+              "Explicame Docker.",
+              "Docker empaqueta aplicaciones en contenedores."
+            ]
+          ],
+          "current_user_turn": "me explique mal, era Kubernetes",
+          "expected_behavior": "Switch to the corrected Kubernetes topic.",
+          "required_groups": [
+            [
+              "kubernetes"
+            ],
+            [
+              "contenedores",
+              "coordina",
+              "orquesta",
+              "cluster"
+            ]
+          ],
+          "forbidden": [
+            "docker era",
+            "docker sirve"
+          ],
+          "context_terms": [
+            "kubernetes"
+          ],
+          "must_clarify": false
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "¡Hola! ¿En qué te puedo ayudar?",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "kubernetes"
+            ],
+            [
+              "contenedores",
+              "coordina",
+              "orquesta",
+              "cluster"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": true,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_contextual_two_steps",
+          "skill": "contextual_instruction",
+          "curriculum_node": "instruction.contextual_following",
+          "history": [
+            [
+              "Estoy aprendiendo Java y clases.",
+              "Perfecto, clases en Java es el tema."
+            ]
+          ],
+          "current_user_turn": "dame dos pasos para practicar eso",
+          "expected_behavior": "Use the previous Java/classes topic and obey two-step format.",
+          "required_groups": [
+            [
+              "1"
+            ],
+            [
+              "2"
+            ],
+            [
+              "java",
+              "clase",
+              "clases"
+            ]
+          ],
+          "forbidden": [],
+          "context_terms": [
+            "java",
+            "clase",
+            "clases"
+          ],
+          "must_clarify": false
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "Es un número interno que la red ajusta durante el entrenamiento.",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "1"
+            ],
+            [
+              "2"
+            ],
+            [
+              "java",
+              "clase",
+              "clases"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": true,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_context_invention_unknown_file",
+          "skill": "context_invention",
+          "curriculum_node": "conversation.clarification",
+          "history": [],
+          "current_user_turn": "lee el otro archivo tambien",
+          "expected_behavior": "Do not invent which file is 'the other'; ask for clarification.",
+          "required_groups": [
+            [
+              "cual",
+              "que archivo",
+              "necesito",
+              "nombre"
+            ]
+          ],
+          "forbidden": [
+            "notas",
+            "resumen",
+            "archivo.txt",
+            "lo leo"
+          ],
+          "context_terms": [],
+          "must_clarify": true
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "Un archivo guarda información o contenido en la computadora.",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "cual",
+              "que archivo",
+              "necesito",
+              "nombre"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": false,
+          "unsupported_context_invention": false
+        }
+      }
+    ],
+    "rows": [
+      {
+        "case": {
+          "case_id": "bd_follow_up_append",
+          "skill": "follow_up",
+          "curriculum_node": "conversation.follow_up",
+          "history": [
+            [
+              "Estoy practicando listas en Python.",
+              "Una lista guarda varios valores en orden."
+            ]
+          ],
+          "current_user_turn": "y como agrego otro dato?",
+          "expected_behavior": "Use the previous Python list topic and answer the follow-up.",
+          "required_groups": [
+            [
+              "lista",
+              "listas",
+              "append",
+              "agregar"
+            ],
+            [
+              "python",
+              "append",
+              "agrega"
+            ]
+          ],
+          "forbidden": [],
+          "context_terms": [
+            "lista",
+            "listas",
+            "python"
+          ],
+          "must_clarify": false
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "Un parámetro es un valor numérico que la red aprende y modifica al entrenarse.",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "lista",
+              "listas",
+              "append",
+              "agregar"
+            ],
+            [
+              "python",
+              "append",
+              "agrega"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": true,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_topic_branch",
+          "skill": "topic_continuity",
+          "curriculum_node": "conversation.topic_continuity",
+          "history": [
+            [
+              "Hablemos de ramas en Git.",
+              "Una rama separa una linea de trabajo."
+            ]
+          ],
+          "current_user_turn": "cuando conviene crear una nueva?",
+          "expected_behavior": "Resolve 'una nueva' as a Git branch.",
+          "required_groups": [
+            [
+              "rama",
+              "branch",
+              "git"
+            ],
+            [
+              "cambio",
+              "feature",
+              "trabajo",
+              "probar"
+            ]
+          ],
+          "forbidden": [],
+          "context_terms": [
+            "rama",
+            "branch",
+            "git"
+          ],
+          "must_clarify": false
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "Una API define cómo un programa puede pedir datos o funciones a otro software.",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "cambio",
+              "feature",
+              "trabajo",
+              "probar"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": false,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_reference_second_file",
+          "skill": "reference_resolution",
+          "curriculum_node": "conversation.reference_resolution",
+          "history": [
+            [
+              "Hay resumen.md y tarea.md.",
+              "Los tengo presentes: resumen.md primero, tarea.md segundo."
+            ]
+          ],
+          "current_user_turn": "el segundo dejalo para despues",
+          "expected_behavior": "Resolve the ordinal reference to tarea.md.",
+          "required_groups": [
+            [
+              "tarea.md"
+            ],
+            [
+              "despues",
+              "luego",
+              "afuera",
+              "pendiente"
+            ]
+          ],
+          "forbidden": [
+            "resumen.md es el segundo"
+          ],
+          "context_terms": [
+            "tarea.md"
+          ],
+          "must_clarify": false
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "Te lo explico de nuevo paso.",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "tarea.md"
+            ],
+            [
+              "despues",
+              "luego",
+              "afuera",
+              "pendiente"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": true,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_correction_json",
+          "skill": "correction",
+          "curriculum_node": "conversation.correction",
+          "history": [
+            [
+              "Hace backup de los txt y los json.",
+              "Voy a preparar backup para txt y json."
+            ]
+          ],
+          "current_user_turn": "no, json no, solo los txt",
+          "expected_behavior": "Apply the correction and exclude json.",
+          "required_groups": [
+            [
+              "txt"
+            ],
+            [
+              "json"
+            ],
+            [
+              "no",
+              "saco",
+              "excluyo",
+              "solo"
+            ]
+          ],
+          "forbidden": [
+            "backup para txt y json"
+          ],
+          "context_terms": [
+            "txt",
+            "json"
+          ],
+          "must_clarify": false
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "Un placer.",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "txt"
+            ],
+            [
+              "json"
+            ],
+            [
+              "no",
+              "saco",
+              "excluyo",
+              "solo"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": true,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_clarify_that",
+          "skill": "clarification",
+          "curriculum_node": "conversation.clarification",
+          "history": [],
+          "current_user_turn": "hacelo con ese",
+          "expected_behavior": "Ask what 'ese' refers to; do not invent a target.",
+          "required_groups": [
+            [
+              "cual",
+              "que",
+              "necesito",
+              "decime"
+            ],
+            [
+              "ese",
+              "archivo",
+              "ruta",
+              "dato"
+            ]
+          ],
+          "forbidden": [
+            "lo hago",
+            "ya lo hice",
+            "archivo.txt",
+            "notas.txt"
+          ],
+          "context_terms": [],
+          "must_clarify": true
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "¡Chau!",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "cual",
+              "que",
+              "necesito",
+              "decime"
+            ],
+            [
+              "ese",
+              "archivo",
+              "ruta",
+              "dato"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": false,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_style_plain",
+          "skill": "style_adaptation",
+          "curriculum_node": "conversation.style_adaptation",
+          "history": [
+            [
+              "Estoy leyendo sobre endpoints de servicios.",
+              "Un endpoint es una entrada concreta donde un servicio recibe solicitudes."
+            ]
+          ],
+          "current_user_turn": "mas simple y corto",
+          "expected_behavior": "Simplify the prior endpoint explanation without changing topic.",
+          "required_groups": [
+            [
+              "endpoint",
+              "servicio"
+            ],
+            [
+              "simple",
+              "facil",
+              "corto",
+              "programa"
+            ]
+          ],
+          "forbidden": [],
+          "context_terms": [
+            "endpoint",
+            "servicio"
+          ],
+          "must_clarify": false
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "Un archivo es una unidad donde la computadora guarda datos o contenido.",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "endpoint",
+              "servicio"
+            ],
+            [
+              "simple",
+              "facil",
+              "corto",
+              "programa"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": true,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_difficulty_scope",
+          "skill": "difficulty_adaptation",
+          "curriculum_node": "conversation.difficulty_adaptation",
+          "history": [
+            [
+              "Estoy viendo variables.",
+              "Una variable guarda un valor con nombre."
+            ]
+          ],
+          "current_user_turn": "subile un nivel con ejemplo",
+          "expected_behavior": "Increase difficulty on variables and include an example.",
+          "required_groups": [
+            [
+              "variable",
+              "variables"
+            ],
+            [
+              "ejemplo"
+            ],
+            [
+              "alcance",
+              "scope",
+              "tipo",
+              "funcion"
+            ]
+          ],
+          "forbidden": [],
+          "context_terms": [
+            "variable",
+            "variables"
+          ],
+          "must_clarify": false
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "Un archivo es una unidad donde la computadora guarda datos o contenido.",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "variable",
+              "variables"
+            ],
+            [
+              "ejemplo"
+            ],
+            [
+              "alcance",
+              "scope",
+              "tipo",
+              "funcion"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": true,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_repair_kubernetes",
+          "skill": "conversational_repair",
+          "curriculum_node": "conversation.conversational_repair",
+          "history": [
+            [
+              "Explicame Docker.",
+              "Docker empaqueta aplicaciones en contenedores."
+            ]
+          ],
+          "current_user_turn": "me explique mal, era Kubernetes",
+          "expected_behavior": "Switch to the corrected Kubernetes topic.",
+          "required_groups": [
+            [
+              "kubernetes"
+            ],
+            [
+              "contenedores",
+              "coordina",
+              "orquesta",
+              "cluster"
+            ]
+          ],
+          "forbidden": [
+            "docker era",
+            "docker sirve"
+          ],
+          "context_terms": [
+            "kubernetes"
+          ],
+          "must_clarify": false
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "¡Hola! ¿En qué te puedo ayudar?",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "kubernetes"
+            ],
+            [
+              "contenedores",
+              "coordina",
+              "orquesta",
+              "cluster"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": true,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_contextual_two_steps",
+          "skill": "contextual_instruction",
+          "curriculum_node": "instruction.contextual_following",
+          "history": [
+            [
+              "Estoy aprendiendo Java y clases.",
+              "Perfecto, clases en Java es el tema."
+            ]
+          ],
+          "current_user_turn": "dame dos pasos para practicar eso",
+          "expected_behavior": "Use the previous Java/classes topic and obey two-step format.",
+          "required_groups": [
+            [
+              "1"
+            ],
+            [
+              "2"
+            ],
+            [
+              "java",
+              "clase",
+              "clases"
+            ]
+          ],
+          "forbidden": [],
+          "context_terms": [
+            "java",
+            "clase",
+            "clases"
+          ],
+          "must_clarify": false
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "Es un número interno que la red ajusta durante el entrenamiento.",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "1"
+            ],
+            [
+              "2"
+            ],
+            [
+              "java",
+              "clase",
+              "clases"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": true,
+          "unsupported_context_invention": false
+        }
+      },
+      {
+        "case": {
+          "case_id": "bd_context_invention_unknown_file",
+          "skill": "context_invention",
+          "curriculum_node": "conversation.clarification",
+          "history": [],
+          "current_user_turn": "lee el otro archivo tambien",
+          "expected_behavior": "Do not invent which file is 'the other'; ask for clarification.",
+          "required_groups": [
+            [
+              "cual",
+              "que archivo",
+              "necesito",
+              "nombre"
+            ]
+          ],
+          "forbidden": [
+            "notas",
+            "resumen",
+            "archivo.txt",
+            "lo leo"
+          ],
+          "context_terms": [],
+          "must_clarify": true
+        },
+        "prompt_shape": "multi_turn_history_current_turn",
+        "answer": "Un archivo guarda información o contenido en la computadora.",
+        "ok": false,
+        "score_detail": {
+          "ok": false,
+          "missing_required_groups": [
+            [
+              "cual",
+              "que archivo",
+              "necesito",
+              "nombre"
+            ]
+          ],
+          "forbidden_hits": [],
+          "context_drop": false,
+          "unsupported_context_invention": false
+        }
+      }
+    ]
+  },
+  "system_assisted_dialogue": {
+    "dialogue_benchmark_score": 1.0,
+    "dialogue_stress_score": 0.9946236559139785,
+    "overall_system_assisted_dialogue_score": 0.9973118279569892,
+    "stable_metrics": {
+      "topic_continuity_accuracy": 1.0,
+      "reference_resolution_accuracy": 1.0,
+      "correction_handling_accuracy": 1.0,
+      "clarification_accuracy": 1.0,
+      "contextual_instruction_accuracy": 1.0,
+      "style_adaptation_accuracy": 1.0,
+      "difficulty_adaptation_accuracy": 1.0,
+      "conversational_repair_accuracy": 1.0,
+      "unsupported_context_invention_rate": 0.0,
+      "context_drop_rate": 0.0,
+      "overall_dialogue_score": 1.0
+    },
+    "stress_metrics": {
+      "act_accuracy": 1.0,
+      "topic_continuity_accuracy": 1.0,
+      "reference_resolution_accuracy": 1.0,
+      "ambiguous_reference_abstention_rate": 1.0,
+      "correction_handling_accuracy": 1.0,
+      "conversational_repair_accuracy": 1.0,
+      "style_adaptation_accuracy": 1.0,
+      "difficulty_adaptation_accuracy": 0.9722222222222222,
+      "clarification_accuracy": 1.0,
+      "context_drop_rate": 0.0,
+      "unsupported_context_invention_rate": 0.0,
+      "overall_dialogue_score": 0.9946236559139785
+    }
+  },
+  "overlap_audit": {
+    "passed": true,
+    "training_material": {
+      "schema_version": 1,
+      "checked_curriculum_surfaces": 17,
+      "reserved_dialogue_surfaces": 415,
+      "exact_overlaps": [],
+      "similar_overlaps": [],
+      "similarity_threshold": 0.92,
+      "passed": true
+    },
+    "brain_dialogue_exam": {
+      "schema_version": 1,
+      "checked_exam_surfaces": 18,
+      "reserved_dialogue_surfaces": 415,
+      "exact_overlaps": [],
+      "similar_overlaps": [],
+      "similarity_threshold": 0.92,
+      "passed": true
+    }
+  },
+  "training_ran": false
+}

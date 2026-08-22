@@ -1149,6 +1149,116 @@
       ],
       "source_policy": "primary_or_multi_source",
       "target_mastery": 0.82
+    },
+    {
+      "id": "conversation.follow_up",
+      "title": "Follow-up questions",
+      "domain": "conversation",
+      "stage": "foundation",
+      "kind": "conceptual",
+      "prerequisites": [
+        "foundation.conversation"
+      ],
+      "source_policy": "behavioral_teacher_or_verified_context",
+      "target_mastery": 0.82
+    },
+    {
+      "id": "conversation.topic_continuity",
+      "title": "Topic continuity",
+      "domain": "conversation",
+      "stage": "foundation",
+      "kind": "conceptual",
+      "prerequisites": [
+        "conversation.follow_up"
+      ],
+      "source_policy": "behavioral_teacher_or_verified_context",
+      "target_mastery": 0.82
+    },
+    {
+      "id": "conversation.reference_resolution",
+      "title": "Reference resolution",
+      "domain": "conversation",
+      "stage": "foundation",
+      "kind": "conceptual",
+      "prerequisites": [
+        "conversation.topic_continuity"
+      ],
+      "source_policy": "behavioral_teacher_or_verified_context",
+      "target_mastery": 0.82
+    },
+    {
+      "id": "conversation.correction",
+      "title": "User corrections",
+      "domain": "conversation",
+      "stage": "foundation",
+      "kind": "conceptual",
+      "prerequisites": [
+        "conversation.reference_resolution"
+      ],
+      "source_policy": "behavioral_teacher_or_verified_context",
+      "target_mastery": 0.82
+    },
+    {
+      "id": "conversation.clarification",
+      "title": "Clarifying ambiguous context",
+      "domain": "conversation",
+      "stage": "foundation",
+      "kind": "conceptual",
+      "prerequisites": [
+        "foundation.conversation"
+      ],
+      "source_policy": "behavioral_teacher_or_verified_context",
+      "target_mastery": 0.82
+    },
+    {
+      "id": "conversation.style_adaptation",
+      "title": "Style adaptation",
+      "domain": "conversation",
+      "stage": "foundation",
+      "kind": "conceptual",
+      "prerequisites": [
+        "foundation.conversation"
+      ],
+      "source_policy": "behavioral_teacher_or_verified_context",
+      "target_mastery": 0.82
+    },
+    {
+      "id": "conversation.difficulty_adaptation",
+      "title": "Difficulty adaptation",
+      "domain": "conversation",
+      "stage": "foundation",
+      "kind": "conceptual",
+      "prerequisites": [
+        "conversation.style_adaptation"
+      ],
+      "source_policy": "behavioral_teacher_or_verified_context",
+      "target_mastery": 0.82
+    },
+    {
+      "id": "conversation.conversational_repair",
+      "title": "Conversational repair",
+      "domain": "conversation",
+      "stage": "foundation",
+      "kind": "conceptual",
+      "prerequisites": [
+        "conversation.correction",
+        "conversation.clarification"
+      ],
+      "source_policy": "behavioral_teacher_or_verified_context",
+      "target_mastery": 0.82
+    },
+    {
+      "id": "instruction.contextual_following",
+      "title": "Contextual instruction following",
+      "domain": "instruction",
+      "stage": "foundation",
+      "kind": "conceptual",
+      "prerequisites": [
+        "foundation.instructions",
+        "conversation.topic_continuity"
+      ],
+      "source_policy": "behavioral_teacher_or_verified_context",
+      "target_mastery": 0.82
     }
   ]
 }

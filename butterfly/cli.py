@@ -289,6 +289,12 @@ def command_dialogue_stress(_args):
 
     raise SystemExit(print_dialogue_stress())
 
+
+def command_brain_dialogue_benchmark(_args):
+    from .brain_dialogue_benchmark import print_brain_dialogue_benchmark
+
+    raise SystemExit(print_brain_dialogue_benchmark())
+
 def command_runtime_smoke(_args):
     from .runtime_smoke import print_runtime_smoke
 
@@ -506,6 +512,9 @@ def build_parser():
 
     sp = sub.add_parser("dialogue-stress")
     sp.set_defaults(func=command_dialogue_stress)
+
+    sp = sub.add_parser("brain-dialogue-benchmark")
+    sp.set_defaults(func=command_brain_dialogue_benchmark)
 
     sp = sub.add_parser("utility-smoke")
     sp.set_defaults(func=command_utility_smoke)

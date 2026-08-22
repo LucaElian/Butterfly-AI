@@ -17,6 +17,7 @@ _META_KEYS = {
     "source_url",
     "source_title",
     "context_text",
+    "dialogue_training_example",
 }
 
 
@@ -125,13 +126,48 @@ def _clip(text: str, limit: int) -> str:
     return text[: max(0, limit - 3)].rstrip() + "..."
 
 
+def _dialogue_training_row(exp: dict[str, Any], meta: dict[str, Any], focus_target: dict[str, Any], index: int) -> dict | None:
+    data = meta.get("dialogue_training_example")
+    if not isinstance(data, dict):
+        return None
+    prompt = str(data.get("prompt") or "").strip()
+    answer = str(exp.get("result") or data.get("expected_assistant_response") or "").strip()
+    if not prompt or not answer:
+        return None
+    node = str(data.get("curriculum_node") or meta.get("curriculum_node") or focus_target.get("curriculum_node") or "conversation")
+    family = str(data.get("family") or meta.get("dynamic_family") or focus_target.get("dynamic_family") or "dialogue")
+    skill = str(data.get("skill") or node.rsplit(".", 1)[-1])
+    source = str(meta.get("source_url") or meta.get("source") or meta.get("source_title") or "verified_experience")
+    item = row(
+        _clip(prompt, 1400),
+        _clip(answer, 900),
+        f"verified_dialogue:{node}:{_stable_id(str(exp.get('id')), prompt, answer)}:{index}",
+        f"dialogue_curriculum:{skill}",
+    )
+    item["source"] = "verified_experience"
+    item["provenance"] = {
+        "experience_id": exp.get("id"),
+        "curriculum_node": node,
+        "dynamic_family": family,
+        "source": source,
+        "quality": exp.get("quality"),
+        "representation": "multi_turn_history_current_turn_expected_response",
+        "expected_behavior": data.get("expected_behavior"),
+    }
+    return item
+
+
 def _training_row(exp: dict[str, Any], focus_target: dict[str, Any], index: int) -> dict | None:
+    meta = _metadata(exp)
+    dialogue_row = _dialogue_training_row(exp, meta, focus_target, index)
+    if dialogue_row is not None:
+        return dialogue_row
+
     answer = str(exp.get("lesson") or exp.get("result") or "").strip()
     task = str(exp.get("task") or "").strip()
     if not answer or not task:
         return None
 
-    meta = _metadata(exp)
     node = str(meta.get("curriculum_node") or focus_target.get("curriculum_node") or "general")
     family = str(meta.get("dynamic_family") or meta.get("family") or focus_target.get("dynamic_family") or focus_target.get("family") or "verified")
     source = str(meta.get("source_url") or meta.get("source") or meta.get("source_title") or "verified_experience")
