@@ -3753,6 +3753,33 @@
           "reason": "no_safe_interpolation"
         }
       }
+    },
+    {
+      "version": "0.00187",
+      "status": "rejected",
+      "score": 0.6109370692413351,
+      "recorded_at": 1787421843.5414715,
+      "metadata": {
+        "benchmark": "reports/dialogue-training-pilot-20260821-220318.json",
+        "seed_brain": "0.00144",
+        "manual_discard": true,
+        "reason": "dialogue_training_pilot_read_only_policy_dry_run_would_reject",
+        "brain_dialogue_before": 0.0,
+        "brain_dialogue_after": 0.0,
+        "lab_failures": [
+          "focus delta: conversation_component=+0.0004 (required +0.0500; no configured alternate LAB acceptance passed)"
+        ],
+        "active_failures": [
+          "overall improvement +0.0001 < +0.0300",
+          "critical failures: thanks_new, identity_plain, identity_new, how_are_you_plain, how_are_you_alt, how_are_you_new, route_identity_2, route_state_2, file_new, folder_new, api_new, parameter, token_new, route_file_2, route_folder_2",
+          "semantic_component 0.5177 < 0.7200",
+          "conversation_component 0.4274 < 0.7500",
+          "comprehension_component 0.3565 < 0.7200",
+          "instruction_format_component 0.3187 < 0.7200",
+          "intent_routing_component 0.1429 < 0.7500",
+          "robustness_component 0.6068 < 0.7200"
+        ]
+      }
     }
   ]
 }
