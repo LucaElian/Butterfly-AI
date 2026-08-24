@@ -298,6 +298,25 @@ def command_brain_dialogue_benchmark(args):
         include_system_assisted=not args.no_system_assisted,
     ))
 
+
+def command_dialogue_stage1_benchmark(_args):
+    from .dialogue_stage1_pilot import print_stage1_benchmark
+
+    raise SystemExit(print_stage1_benchmark())
+
+
+def command_dialogue_stage1_pilot(_args):
+    from .dialogue_stage1_pilot import print_stage1_pilot
+
+    raise SystemExit(print_stage1_pilot())
+
+
+def command_dialogue_generalization_probe(_args):
+    from .dialogue_generalization_probe import print_dialogue_generalization_probe
+
+    raise SystemExit(print_dialogue_generalization_probe())
+
+
 def command_runtime_smoke(_args):
     from .runtime_smoke import print_runtime_smoke
 
@@ -520,6 +539,15 @@ def build_parser():
     sp.add_argument("--version", default=None, help="Evaluate a specific registered brain version instead of the current seed.")
     sp.add_argument("--no-system-assisted", action="store_true", help="Skip system-assisted dialogue benchmark in the JSON report.")
     sp.set_defaults(func=command_brain_dialogue_benchmark)
+
+    sp = sub.add_parser("dialogue-stage1-benchmark")
+    sp.set_defaults(func=command_dialogue_stage1_benchmark)
+
+    sp = sub.add_parser("dialogue-stage1-pilot")
+    sp.set_defaults(func=command_dialogue_stage1_pilot)
+
+    sp = sub.add_parser("dialogue-generalization-probe")
+    sp.set_defaults(func=command_dialogue_generalization_probe)
 
     sp = sub.add_parser("utility-smoke")
     sp.set_defaults(func=command_utility_smoke)
