@@ -317,6 +317,18 @@ def command_dialogue_generalization_probe(_args):
     raise SystemExit(print_dialogue_generalization_probe())
 
 
+def command_dialogue_stage1_v2_benchmark(_args):
+    from .dialogue_stage1_v2 import print_stage1_v2_benchmark
+
+    raise SystemExit(print_stage1_v2_benchmark())
+
+
+def command_dialogue_stage1_v2_pilot(_args):
+    from .dialogue_stage1_v2 import print_stage1_v2_pilot
+
+    raise SystemExit(print_stage1_v2_pilot())
+
+
 def command_runtime_smoke(_args):
     from .runtime_smoke import print_runtime_smoke
 
@@ -548,6 +560,12 @@ def build_parser():
 
     sp = sub.add_parser("dialogue-generalization-probe")
     sp.set_defaults(func=command_dialogue_generalization_probe)
+
+    sp = sub.add_parser("dialogue-stage1-v2-benchmark")
+    sp.set_defaults(func=command_dialogue_stage1_v2_benchmark)
+
+    sp = sub.add_parser("dialogue-stage1-v2-pilot")
+    sp.set_defaults(func=command_dialogue_stage1_v2_pilot)
 
     sp = sub.add_parser("utility-smoke")
     sp.set_defaults(func=command_utility_smoke)
