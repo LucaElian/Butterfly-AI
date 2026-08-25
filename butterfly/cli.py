@@ -17,13 +17,13 @@ def command_init(_args):
 
 
 def command_chat(args):
-    from .checkpoint import load_active
+    from .brain_backend import load_active_backend
     from .runtime import ButterflyRuntime
     from .training.runtime import best_device
 
-    model, _, tokenizer = load_active(device=best_device())
+    brain = load_active_backend(device=best_device())
     workspace = Path(args.workspace).resolve(strict=False) if args.workspace else Path.cwd().resolve(strict=False)
-    runtime = ButterflyRuntime(model, tokenizer, workspace_root=workspace)
+    runtime = ButterflyRuntime(brain_backend=brain, workspace_root=workspace)
     print("ButterflyAI unified local chat. Ctrl+C to exit.")
     print(f"Workspace: {workspace}")
     print(f"Install root: {runtime.install_root}")

@@ -9,6 +9,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from .brain_backend import BrainBackend, coerce_brain_backend
 from .config import ROOT, STATE_DIR
 from .epistemic.engine import EpistemicEngine
 from .knowledge import KnowledgeStore, TEMPORAL_RE, answer_knowledge_query
@@ -721,9 +722,17 @@ def _is_read_recent_request(prompt: str) -> bool:
 
 
 class ButterflyRuntime:
-    def __init__(self, model, tokenizer, *, workspace_root: str | Path | None = None):
-        self.model = model
-        self.tokenizer = tokenizer
+    def __init__(
+        self,
+        model=None,
+        tokenizer=None,
+        *,
+        workspace_root: str | Path | None = None,
+        brain_backend: BrainBackend | None = None,
+    ):
+        self.brain = coerce_brain_backend(brain_backend=brain_backend, model=model, tokenizer=tokenizer)
+        self.model = model if model is not None else getattr(self.brain, "model", None)
+        self.tokenizer = tokenizer if tokenizer is not None else getattr(self.brain, "tokenizer", None)
         self.install_root = ROOT.resolve(strict=False)
         self.workspace_root = Path(workspace_root).resolve(strict=False) if workspace_root is not None else ROOT.resolve(strict=False)
         self._pending_action_plan = None
@@ -735,6 +744,8 @@ class ButterflyRuntime:
 
 
     def _ensure_runtime_state(self) -> None:
+        if not hasattr(self, "brain"):
+            self.brain = coerce_brain_backend(model=getattr(self, "model", None), tokenizer=getattr(self, "tokenizer", None))
         if not hasattr(self, "install_root"):
             self.install_root = ROOT.resolve(strict=False)
         if not hasattr(self, "workspace_root"):
@@ -856,7 +867,8 @@ class ButterflyRuntime:
         repetition_penalty: float = 1.24,
         min_new_tokens: int = 1,
     ) -> RuntimeResponse:
-        from .generation import generate
+        if self.brain is None:
+            raise RuntimeError("No brain backend configured.")
 
         history = history or []
         context = "".join(
@@ -864,10 +876,8 @@ class ButterflyRuntime:
             for user, answer in history[-4:]
         )
         shaped = context + f"User: {prompt}\nButterfly:"
-        output = generate(
-            self.model,
+        output = self.brain.generate(
             shaped,
-            self.tokenizer,
             max_new_tokens=max_new_tokens,
             temperature=temperature,
             top_k=top_k,

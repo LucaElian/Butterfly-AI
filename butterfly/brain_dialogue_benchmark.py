@@ -176,8 +176,7 @@ def _direct_prompt(history: list[tuple[str, str]], current_user_turn: str) -> st
 
 
 def _default_generator(max_new_tokens: int = 90, entry_version: str | None = None) -> tuple[Generator, dict[str, Any]]:
-    from .checkpoint import load_entry
-    from .generation import generate
+    from .brain_backend import load_legacy_backend
     from .registry import get_entry, get_seed_entry
     from .runtime import _extract_neural_answer
     from .training.runtime import best_device
@@ -186,14 +185,12 @@ def _default_generator(max_new_tokens: int = 90, entry_version: str | None = Non
     if not entry:
         raise FileNotFoundError(f"No Butterfly model found for version {entry_version!r}.")
     device = best_device()
-    model, _payload, tokenizer = load_entry(entry, device=device)
+    brain = load_legacy_backend(entry, device=device)
 
     def generate_answer(current: str, history: list[tuple[str, str]]) -> str:
         shaped = _direct_prompt(history, current)
-        output = generate(
-            model,
+        output = brain.generate(
             shaped,
-            tokenizer,
             max_new_tokens=max_new_tokens,
             temperature=0.15,
             top_k=1,
@@ -202,11 +199,13 @@ def _default_generator(max_new_tokens: int = 90, entry_version: str | None = Non
         )
         return _extract_neural_answer(output, shaped)
 
+    metadata = brain.model_metadata()
     return generate_answer, {
-        "model_version": entry.get("version"),
-        "model_status": entry.get("status"),
-        "model_path": entry.get("path"),
-        "device": device,
+        "model_version": metadata.get("model_version"),
+        "model_status": metadata.get("model_status"),
+        "model_path": metadata.get("model_path"),
+        "device": metadata.get("device") or device,
+        "brain_backend": metadata.get("backend_name"),
     }
 
 
