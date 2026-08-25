@@ -329,6 +329,18 @@ def command_dialogue_stage1_v2_pilot(_args):
     raise SystemExit(print_stage1_v2_pilot())
 
 
+def command_context_binding_benchmark(_args):
+    from .context_binding_probe import print_context_binding_benchmark
+
+    raise SystemExit(print_context_binding_benchmark())
+
+
+def command_context_binding_probe(_args):
+    from .context_binding_probe import print_context_binding_probe
+
+    raise SystemExit(print_context_binding_probe())
+
+
 def command_runtime_smoke(_args):
     from .runtime_smoke import print_runtime_smoke
 
@@ -566,6 +578,12 @@ def build_parser():
 
     sp = sub.add_parser("dialogue-stage1-v2-pilot")
     sp.set_defaults(func=command_dialogue_stage1_v2_pilot)
+
+    sp = sub.add_parser("context-binding-benchmark")
+    sp.set_defaults(func=command_context_binding_benchmark)
+
+    sp = sub.add_parser("context-binding-probe")
+    sp.set_defaults(func=command_context_binding_probe)
 
     sp = sub.add_parser("utility-smoke")
     sp.set_defaults(func=command_utility_smoke)
