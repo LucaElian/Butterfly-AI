@@ -7,6 +7,10 @@ from .checkpoint import load_entry
 from .generation import generate as legacy_generate
 from .registry import get_active_entry
 
+LEGACY_BACKEND_ID = "legacy17m"
+VNEXT_BACKEND_ID = "vnext"
+DEFAULT_BACKEND_ID = LEGACY_BACKEND_ID
+
 
 @dataclass(frozen=True)
 class BrainGenerationConfig:
@@ -15,6 +19,34 @@ class BrainGenerationConfig:
     top_k: int | None = 50
     repetition_penalty: float = 1.20
     min_new_tokens: int = 1
+
+
+@dataclass(frozen=True)
+class BrainBackendDefinition:
+    backend_id: str
+    backend_name: str
+    available: bool
+    reason: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "backend_id": self.backend_id,
+            "backend_name": self.backend_name,
+            "available": self.available,
+            "reason": self.reason,
+        }
+
+
+class BrainBackendError(RuntimeError):
+    pass
+
+
+class UnknownBrainBackend(BrainBackendError):
+    pass
+
+
+class BrainBackendUnavailable(BrainBackendError):
+    pass
 
 
 class BrainBackend(Protocol):
@@ -106,6 +138,7 @@ class LegacyBrainBackend:
         if tokenizer_vocab is None and cfg is not None:
             tokenizer_vocab = getattr(cfg, "vocab_size", None)
         return {
+            "backend_id": LEGACY_BACKEND_ID,
             "backend_name": "legacy17m",
             "backend_type": "legacy",
             "model_name": type(self.model).__name__,
@@ -116,10 +149,118 @@ class LegacyBrainBackend:
             "context_limit": self.context_limit,
             "tokenizer_identifier": type(self.tokenizer).__name__,
             "tokenizer_vocab": tokenizer_vocab,
+            "supports_generation": True,
             "supports_training": True,
+            "capabilities": {
+                "generation": True,
+                "training": True,
+            },
             "checkpoint_format": payload.get("format"),
             "device": self.device or _model_device(self.model),
         }
+
+
+def backend_definitions() -> dict[str, BrainBackendDefinition]:
+    return {
+        LEGACY_BACKEND_ID: BrainBackendDefinition(
+            backend_id=LEGACY_BACKEND_ID,
+            backend_name="Legacy Butterfly 17M",
+            available=True,
+        ),
+        VNEXT_BACKEND_ID: BrainBackendDefinition(
+            backend_id=VNEXT_BACKEND_ID,
+            backend_name="Butterfly Brain vNext",
+            available=False,
+            reason="not installed",
+        ),
+    }
+
+
+def installed_backend_ids() -> tuple[str, ...]:
+    return tuple(
+        backend_id
+        for backend_id, definition in backend_definitions().items()
+        if definition.available
+    )
+
+
+def known_backend_ids() -> tuple[str, ...]:
+    return tuple(backend_definitions().keys())
+
+
+def normalize_backend_id(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = str(value).strip().lower()
+    return normalized or None
+
+
+def resolve_backend_id(
+    explicit: str | None = None,
+    *,
+    config: dict[str, Any] | None = None,
+    default: str = DEFAULT_BACKEND_ID,
+) -> str:
+    explicit_id = normalize_backend_id(explicit)
+    if explicit_id:
+        return explicit_id
+    config = config or {}
+    for key in ("brain_backend", "brain"):
+        configured = normalize_backend_id(config.get(key))
+        if configured:
+            return configured
+    return default
+
+
+def load_brain_backend(
+    backend_id: str | None = None,
+    *,
+    device: str = "cpu",
+    entry: dict[str, Any] | None = None,
+    config: dict[str, Any] | None = None,
+) -> BrainBackend:
+    resolved = resolve_backend_id(backend_id, config=config)
+    definitions = backend_definitions()
+    definition = definitions.get(resolved)
+    if definition is None:
+        raise UnknownBrainBackend(_backend_error_message(resolved))
+    if not definition.available:
+        raise BrainBackendUnavailable(_backend_error_message(resolved))
+    if resolved == LEGACY_BACKEND_ID:
+        if entry is not None:
+            return LegacyBrainBackend.from_entry(entry, device=device)
+        return LegacyBrainBackend.active(device=device)
+    raise UnknownBrainBackend(_backend_error_message(resolved))
+
+
+def brain_backend_info(
+    backend_id: str | None = None,
+    *,
+    device: str = "cpu",
+    entry: dict[str, Any] | None = None,
+    config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    requested = resolve_backend_id(backend_id, config=config)
+    definitions = backend_definitions()
+    definition = definitions.get(requested)
+    if definition is None:
+        raise UnknownBrainBackend(_backend_error_message(requested))
+    if not definition.available:
+        raise BrainBackendUnavailable(_backend_error_message(requested))
+    backend = load_brain_backend(requested, device=device, entry=entry, config=config)
+    metadata = backend.model_metadata()
+    metadata["available_backends"] = [item.to_dict() for item in definitions.values()]
+    metadata["selection_precedence"] = ["cli", "config", "default"]
+    return metadata
+
+
+def _backend_error_message(requested: str) -> str:
+    installed = ", ".join(installed_backend_ids()) or "none"
+    known = ", ".join(known_backend_ids()) or "none"
+    return (
+        f"Requested brain backend {requested!r} is not available. "
+        f"Installed backends: {installed}. Known backends: {known}."
+    )
 
 
 def _parameter_count(model: Any) -> int | None:

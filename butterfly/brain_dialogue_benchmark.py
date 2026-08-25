@@ -175,8 +175,8 @@ def _direct_prompt(history: list[tuple[str, str]], current_user_turn: str) -> st
     return f"User: {user_side}\nButterfly:"
 
 
-def _default_generator(max_new_tokens: int = 90, entry_version: str | None = None) -> tuple[Generator, dict[str, Any]]:
-    from .brain_backend import load_legacy_backend
+def _default_generator(max_new_tokens: int = 90, entry_version: str | None = None, brain_backend_id: str | None = None) -> tuple[Generator, dict[str, Any]]:
+    from .brain_backend import load_brain_backend
     from .registry import get_entry, get_seed_entry
     from .runtime import _extract_neural_answer
     from .training.runtime import best_device
@@ -185,7 +185,7 @@ def _default_generator(max_new_tokens: int = 90, entry_version: str | None = Non
     if not entry:
         raise FileNotFoundError(f"No Butterfly model found for version {entry_version!r}.")
     device = best_device()
-    brain = load_legacy_backend(entry, device=device)
+    brain = load_brain_backend(brain_backend_id, entry=entry, device=device)
 
     def generate_answer(current: str, history: list[tuple[str, str]]) -> str:
         shaped = _direct_prompt(history, current)
@@ -283,12 +283,17 @@ def run_brain_dialogue_benchmark(
     save: bool = True,
     max_new_tokens: int = 90,
     entry_version: str | None = None,
+    brain_backend_id: str | None = None,
 ) -> dict[str, Any]:
     load_error = None
     if generator is None:
+        from .brain_backend import BrainBackendError
+
         try:
-            generator, loaded_info = _default_generator(max_new_tokens=max_new_tokens, entry_version=entry_version)
+            generator, loaded_info = _default_generator(max_new_tokens=max_new_tokens, entry_version=entry_version, brain_backend_id=brain_backend_id)
             model_info = model_info or loaded_info
+        except BrainBackendError:
+            raise
         except Exception as exc:
             load_error = f"{type(exc).__name__}: {exc}"
             generator = lambda _current, _history: ""
@@ -371,8 +376,8 @@ def run_brain_dialogue_benchmark(
     return report
 
 
-def print_brain_dialogue_benchmark(*, entry_version: str | None = None, include_system_assisted: bool = True) -> int:
-    report = run_brain_dialogue_benchmark(entry_version=entry_version, include_system_assisted=include_system_assisted)
+def print_brain_dialogue_benchmark(*, entry_version: str | None = None, brain_backend_id: str | None = None, include_system_assisted: bool = True) -> int:
+    report = run_brain_dialogue_benchmark(entry_version=entry_version, brain_backend_id=brain_backend_id, include_system_assisted=include_system_assisted)
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0 if report["overlap_audit"].get("passed") else 1
 
