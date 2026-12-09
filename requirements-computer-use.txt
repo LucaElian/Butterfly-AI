@@ -1,0 +1,4 @@
+# Optional Windows observation dependencies; base requirements remain unchanged.
+mss>=9,<11; sys_platform == "win32"
+pywin32>=308; sys_platform == "win32"
+pywinauto>=0.6.8,<0.7; sys_platform == "win32"
