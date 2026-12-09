@@ -5,11 +5,21 @@ from typing import Any, Protocol
 
 from .checkpoint import load_entry
 from .generation import generate as legacy_generate
-from .registry import get_active_entry
+from .registry import get_active_entry, get_candidate_entry, get_lab_entry
 
 LEGACY_BACKEND_ID = "legacy17m"
 VNEXT_BACKEND_ID = "vnext"
 DEFAULT_BACKEND_ID = LEGACY_BACKEND_ID
+DEFAULT_MODEL_REF = "active"
+LEGACY_ACTIVE_MODEL_REF = "active"
+LEGACY_LAB_MODEL_REF = "lab"
+LEGACY_CANDIDATE_MODEL_REF = "candidate"
+
+
+@dataclass(frozen=True)
+class BrainSelection:
+    backend_id: str = DEFAULT_BACKEND_ID
+    model_ref: str = DEFAULT_MODEL_REF
 
 
 @dataclass(frozen=True)
@@ -49,6 +59,14 @@ class BrainBackendUnavailable(BrainBackendError):
     pass
 
 
+class InvalidBrainModelRef(BrainBackendError):
+    pass
+
+
+class BrainModelRefUnavailable(BrainBackendError):
+    pass
+
+
 class BrainBackend(Protocol):
     @property
     def context_limit(self) -> int:
@@ -80,18 +98,44 @@ class LegacyBrainBackend:
     entry: dict[str, Any] | None = None
     payload: dict[str, Any] | None = None
     device: str | None = None
+    model_ref: str = DEFAULT_MODEL_REF
 
     @classmethod
-    def from_entry(cls, entry: dict[str, Any], *, device: str = "cpu") -> "LegacyBrainBackend":
+    def from_entry(
+        cls,
+        entry: dict[str, Any],
+        *,
+        device: str = "cpu",
+        model_ref: str | None = None,
+    ) -> "LegacyBrainBackend":
         model, payload, tokenizer = load_entry(entry, device=device)
-        return cls(model=model, tokenizer=tokenizer, entry=dict(entry), payload=payload, device=device)
+        resolved_ref = normalize_model_ref(model_ref) or _model_ref_from_entry(entry)
+        return cls(
+            model=model,
+            tokenizer=tokenizer,
+            entry=dict(entry),
+            payload=payload,
+            device=device,
+            model_ref=resolved_ref,
+        )
+
+    @classmethod
+    def from_model_ref(cls, model_ref: str | None = None, *, device: str = "cpu") -> "LegacyBrainBackend":
+        resolved_ref = resolve_model_ref(model_ref)
+        entry = _legacy_entry_for_model_ref(resolved_ref)
+        return cls.from_entry(entry, device=device, model_ref=resolved_ref)
 
     @classmethod
     def active(cls, *, device: str = "cpu") -> "LegacyBrainBackend":
-        entry = get_active_entry()
-        if not entry:
-            raise FileNotFoundError("No ACTIVE Butterfly model.")
-        return cls.from_entry(entry, device=device)
+        return cls.from_model_ref(LEGACY_ACTIVE_MODEL_REF, device=device)
+
+    @classmethod
+    def lab(cls, *, device: str = "cpu") -> "LegacyBrainBackend":
+        return cls.from_model_ref(LEGACY_LAB_MODEL_REF, device=device)
+
+    @classmethod
+    def candidate(cls, *, device: str = "cpu") -> "LegacyBrainBackend":
+        return cls.from_model_ref(LEGACY_CANDIDATE_MODEL_REF, device=device)
 
     @property
     def context_limit(self) -> int:
@@ -141,6 +185,7 @@ class LegacyBrainBackend:
             "backend_id": LEGACY_BACKEND_ID,
             "backend_name": "legacy17m",
             "backend_type": "legacy",
+            "model_ref": self.model_ref,
             "model_name": type(self.model).__name__,
             "model_version": entry.get("version"),
             "model_status": entry.get("status"),
@@ -195,6 +240,13 @@ def normalize_backend_id(value: str | None) -> str | None:
     return normalized or None
 
 
+def normalize_model_ref(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = str(value).strip().lower()
+    return normalized or None
+
+
 def resolve_backend_id(
     explicit: str | None = None,
     *,
@@ -212,46 +264,118 @@ def resolve_backend_id(
     return default
 
 
+def resolve_model_ref(
+    explicit: str | None = None,
+    *,
+    config: dict[str, Any] | None = None,
+    default: str = DEFAULT_MODEL_REF,
+) -> str:
+    explicit_ref = normalize_model_ref(explicit)
+    if explicit_ref:
+        return explicit_ref
+    config = config or {}
+    for key in ("brain_model", "brain_model_ref", "model_ref"):
+        configured = normalize_model_ref(config.get(key))
+        if configured:
+            return configured
+    return default
+
+
+def resolve_brain_selection(
+    backend_id: str | None = None,
+    model_ref: str | None = None,
+    *,
+    config: dict[str, Any] | None = None,
+) -> BrainSelection:
+    return BrainSelection(
+        backend_id=resolve_backend_id(backend_id, config=config),
+        model_ref=resolve_model_ref(model_ref, config=config),
+    )
+
+
 def load_brain_backend(
     backend_id: str | None = None,
     *,
+    model_ref: str | None = None,
     device: str = "cpu",
     entry: dict[str, Any] | None = None,
     config: dict[str, Any] | None = None,
 ) -> BrainBackend:
-    resolved = resolve_backend_id(backend_id, config=config)
+    selection = resolve_brain_selection(backend_id, model_ref, config=config)
     definitions = backend_definitions()
-    definition = definitions.get(resolved)
+    definition = definitions.get(selection.backend_id)
     if definition is None:
-        raise UnknownBrainBackend(_backend_error_message(resolved))
+        raise UnknownBrainBackend(_backend_error_message(selection.backend_id))
     if not definition.available:
-        raise BrainBackendUnavailable(_backend_error_message(resolved))
-    if resolved == LEGACY_BACKEND_ID:
+        raise BrainBackendUnavailable(_backend_error_message(selection.backend_id))
+    if selection.backend_id == LEGACY_BACKEND_ID:
         if entry is not None:
-            return LegacyBrainBackend.from_entry(entry, device=device)
-        return LegacyBrainBackend.active(device=device)
-    raise UnknownBrainBackend(_backend_error_message(resolved))
+            return LegacyBrainBackend.from_entry(entry, device=device, model_ref=model_ref)
+        return LegacyBrainBackend.from_model_ref(selection.model_ref, device=device)
+    raise UnknownBrainBackend(_backend_error_message(selection.backend_id))
 
 
 def brain_backend_info(
     backend_id: str | None = None,
     *,
+    model_ref: str | None = None,
     device: str = "cpu",
     entry: dict[str, Any] | None = None,
     config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    requested = resolve_backend_id(backend_id, config=config)
+    selection = resolve_brain_selection(backend_id, model_ref, config=config)
     definitions = backend_definitions()
-    definition = definitions.get(requested)
+    definition = definitions.get(selection.backend_id)
     if definition is None:
-        raise UnknownBrainBackend(_backend_error_message(requested))
+        raise UnknownBrainBackend(_backend_error_message(selection.backend_id))
     if not definition.available:
-        raise BrainBackendUnavailable(_backend_error_message(requested))
-    backend = load_brain_backend(requested, device=device, entry=entry, config=config)
+        raise BrainBackendUnavailable(_backend_error_message(selection.backend_id))
+    backend = load_brain_backend(
+        selection.backend_id,
+        model_ref=selection.model_ref,
+        device=device,
+        entry=entry,
+        config=config,
+    )
     metadata = backend.model_metadata()
     metadata["available_backends"] = [item.to_dict() for item in definitions.values()]
+    metadata["available_model_refs"] = list(_legacy_model_refs()) if selection.backend_id == LEGACY_BACKEND_ID else []
     metadata["selection_precedence"] = ["cli", "config", "default"]
     return metadata
+
+
+def _legacy_model_refs() -> tuple[str, ...]:
+    return (LEGACY_ACTIVE_MODEL_REF, LEGACY_LAB_MODEL_REF, LEGACY_CANDIDATE_MODEL_REF)
+
+
+def _legacy_entry_for_model_ref(model_ref: str) -> dict[str, Any]:
+    ref = normalize_model_ref(model_ref) or DEFAULT_MODEL_REF
+    getters = {
+        LEGACY_ACTIVE_MODEL_REF: get_active_entry,
+        LEGACY_LAB_MODEL_REF: get_lab_entry,
+        LEGACY_CANDIDATE_MODEL_REF: get_candidate_entry,
+    }
+    getter = getters.get(ref)
+    if getter is None:
+        raise InvalidBrainModelRef(_model_ref_error_message(ref))
+    entry = getter()
+    if not entry:
+        raise BrainModelRefUnavailable(_model_ref_error_message(ref, unavailable=True))
+    return entry
+
+
+def _model_ref_from_entry(entry: dict[str, Any]) -> str:
+    status = normalize_model_ref(entry.get("status"))
+    if status in _legacy_model_refs():
+        return status
+    return normalize_model_ref(entry.get("version")) or DEFAULT_MODEL_REF
+
+
+def _model_ref_error_message(requested: str, *, unavailable: bool = False) -> str:
+    known = ", ".join(_legacy_model_refs())
+    if unavailable:
+        return f"Requested legacy brain model_ref {requested!r} is not available. Known model refs: {known}."
+    return f"Unknown legacy brain model_ref {requested!r}. Known model refs: {known}."
 
 
 def _backend_error_message(requested: str) -> str:
@@ -296,12 +420,9 @@ def coerce_brain_backend(
     return LegacyBrainBackend(model=model, tokenizer=tokenizer, entry=entry, payload=payload, device=device)
 
 
-def load_legacy_backend(entry: dict[str, Any], *, device: str = "cpu") -> LegacyBrainBackend:
-    return LegacyBrainBackend.from_entry(entry, device=device)
+def load_legacy_backend(entry: dict[str, Any], *, device: str = "cpu", model_ref: str | None = None) -> LegacyBrainBackend:
+    return LegacyBrainBackend.from_entry(entry, device=device, model_ref=model_ref)
 
 
 def load_active_backend(*, device: str = "cpu") -> LegacyBrainBackend:
-    entry = get_active_entry()
-    if not entry:
-        raise FileNotFoundError("No ACTIVE Butterfly model.")
-    return LegacyBrainBackend.from_entry(entry, device=device)
+    return LegacyBrainBackend.active(device=device)

@@ -175,17 +175,23 @@ def _direct_prompt(history: list[tuple[str, str]], current_user_turn: str) -> st
     return f"User: {user_side}\nButterfly:"
 
 
-def _default_generator(max_new_tokens: int = 90, entry_version: str | None = None, brain_backend_id: str | None = None) -> tuple[Generator, dict[str, Any]]:
+def _default_generator(max_new_tokens: int = 90, entry_version: str | None = None, brain_backend_id: str | None = None, brain_model_ref: str | None = None) -> tuple[Generator, dict[str, Any]]:
     from .brain_backend import load_brain_backend
     from .registry import get_entry, get_seed_entry
     from .runtime import _extract_neural_answer
     from .training.runtime import best_device
 
-    entry = get_entry(entry_version) if entry_version else get_seed_entry()
-    if not entry:
-        raise FileNotFoundError(f"No Butterfly model found for version {entry_version!r}.")
+    entry = None
+    if entry_version:
+        entry = get_entry(entry_version)
+        if not entry:
+            raise FileNotFoundError(f"No Butterfly model found for version {entry_version!r}.")
+    elif brain_model_ref is None:
+        entry = get_seed_entry()
+        if not entry:
+            raise FileNotFoundError("No Butterfly seed model found.")
     device = best_device()
-    brain = load_brain_backend(brain_backend_id, entry=entry, device=device)
+    brain = load_brain_backend(brain_backend_id, model_ref=brain_model_ref, entry=entry, device=device)
 
     def generate_answer(current: str, history: list[tuple[str, str]]) -> str:
         shaped = _direct_prompt(history, current)
@@ -201,11 +207,14 @@ def _default_generator(max_new_tokens: int = 90, entry_version: str | None = Non
 
     metadata = brain.model_metadata()
     return generate_answer, {
+        "backend_id": metadata.get("backend_id"),
+        "backend_name": metadata.get("backend_name"),
+        "brain_backend": metadata.get("backend_name"),
+        "model_ref": metadata.get("model_ref"),
         "model_version": metadata.get("model_version"),
         "model_status": metadata.get("model_status"),
         "model_path": metadata.get("model_path"),
         "device": metadata.get("device") or device,
-        "brain_backend": metadata.get("backend_name"),
     }
 
 
@@ -284,20 +293,25 @@ def run_brain_dialogue_benchmark(
     max_new_tokens: int = 90,
     entry_version: str | None = None,
     brain_backend_id: str | None = None,
+    brain_model_ref: str | None = None,
 ) -> dict[str, Any]:
     load_error = None
     if generator is None:
         from .brain_backend import BrainBackendError
 
         try:
-            generator, loaded_info = _default_generator(max_new_tokens=max_new_tokens, entry_version=entry_version, brain_backend_id=brain_backend_id)
+            generator, loaded_info = _default_generator(max_new_tokens=max_new_tokens, entry_version=entry_version, brain_backend_id=brain_backend_id, brain_model_ref=brain_model_ref)
             model_info = model_info or loaded_info
         except BrainBackendError:
             raise
         except Exception as exc:
             load_error = f"{type(exc).__name__}: {exc}"
             generator = lambda _current, _history: ""
-            model_info = model_info or {"model_version": None, "model_status": None, "device": None}
+            model_info = model_info or {"backend_id": brain_backend_id, "model_ref": brain_model_ref, "model_version": None, "model_status": None, "device": None}
+
+    model_info = dict(model_info or {})
+    if "brain_backend" not in model_info and "backend_name" in model_info:
+        model_info["brain_backend"] = model_info["backend_name"]
 
     cases = build_brain_dialogue_cases()
     rows: list[dict[str, Any]] = []
@@ -335,7 +349,7 @@ def run_brain_dialogue_benchmark(
     brain_only = {
         "available": load_error is None,
         "load_error": load_error,
-        **(model_info or {}),
+        **model_info,
         "cases": total,
         "correct": correct,
         "overall_brain_dialogue_score": correct / max(1, total),
@@ -366,18 +380,20 @@ def run_brain_dialogue_benchmark(
         "training_ran": False,
     }
     if save:
-        version = str((model_info or {}).get("model_version") or "unavailable")
-        path = BENCHMARKS_DIR / f"brain-dialogue-baseline-brain-{version}.json"
+        backend = str(model_info.get("backend_id") or model_info.get("brain_backend") or "unknown")
+        ref = str(model_info.get("model_ref") or "unknown")
+        version = str(model_info.get("model_version") or "unavailable")
+        path = BENCHMARKS_DIR / f"brain-dialogue-baseline-{backend}-{ref}-brain-{version}.json"
         if path.exists():
             stamp = time.strftime("%Y%m%d-%H%M%S")
-            path = BENCHMARKS_DIR / f"brain-dialogue-current-brain-{version}-{stamp}.json"
+            path = BENCHMARKS_DIR / f"brain-dialogue-current-{backend}-{ref}-brain-{version}-{stamp}.json"
         save_json(path, report)
         report["saved_path"] = project_relpath(path)
     return report
 
 
-def print_brain_dialogue_benchmark(*, entry_version: str | None = None, brain_backend_id: str | None = None, include_system_assisted: bool = True) -> int:
-    report = run_brain_dialogue_benchmark(entry_version=entry_version, brain_backend_id=brain_backend_id, include_system_assisted=include_system_assisted)
+def print_brain_dialogue_benchmark(*, entry_version: str | None = None, brain_backend_id: str | None = None, brain_model_ref: str | None = None, include_system_assisted: bool = True) -> int:
+    report = run_brain_dialogue_benchmark(entry_version=entry_version, brain_backend_id=brain_backend_id, brain_model_ref=brain_model_ref, include_system_assisted=include_system_assisted)
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0 if report["overlap_audit"].get("passed") else 1
 

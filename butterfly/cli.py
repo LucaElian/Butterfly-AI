@@ -28,7 +28,7 @@ def command_chat(args):
     from .training.runtime import best_device
 
     try:
-        brain = load_brain_backend(args.brain, device=best_device())
+        brain = load_brain_backend(args.brain, model_ref=args.brain_model, device=best_device())
     except BrainBackendError as exc:
         _exit_backend_error(exc)
     workspace = Path(args.workspace).resolve(strict=False) if args.workspace else Path.cwd().resolve(strict=False)
@@ -307,6 +307,7 @@ def command_brain_dialogue_benchmark(args):
         raise SystemExit(print_brain_dialogue_benchmark(
             entry_version=args.version,
             brain_backend_id=args.brain,
+            brain_model_ref=args.brain_model,
             include_system_assisted=not args.no_system_assisted,
         ))
     except BrainBackendError as exc:
@@ -455,7 +456,7 @@ def command_brain_info(args):
     from .training.runtime import best_device
 
     try:
-        info = brain_backend_info(args.brain, device=best_device())
+        info = brain_backend_info(args.brain, model_ref=args.brain_model, device=best_device())
     except BrainBackendError as exc:
         _exit_backend_error(exc)
     print(json.dumps(info, indent=2, ensure_ascii=False))
@@ -485,6 +486,7 @@ def build_parser():
     sp.add_argument("--temperature", type=float, default=.58)
     sp.add_argument("--repetition-penalty", type=float, default=1.24)
     sp.add_argument("--brain", default=None, help="Brain backend id. Defaults to legacy17m.")
+    sp.add_argument("--brain-model", default=None, help="Brain model ref for the selected backend. Defaults to active.")
     sp.add_argument("--workspace", default=None, help="Workspace root for local file/tool references. Defaults to the current directory.")
     sp.set_defaults(func=command_chat)
 
@@ -588,6 +590,7 @@ def build_parser():
     sp = sub.add_parser("brain-dialogue-benchmark")
     sp.add_argument("--version", default=None, help="Evaluate a specific registered brain version instead of the current seed.")
     sp.add_argument("--brain", default=None, help="Brain backend id. Defaults to legacy17m.")
+    sp.add_argument("--brain-model", default=None, help="Brain model ref for the selected backend. Defaults to active.")
     sp.add_argument("--no-system-assisted", action="store_true", help="Skip system-assisted dialogue benchmark in the JSON report.")
     sp.set_defaults(func=command_brain_dialogue_benchmark)
 
@@ -623,6 +626,7 @@ def build_parser():
 
     sp = sub.add_parser("brain-info")
     sp.add_argument("--brain", default=None, help="Brain backend id. Defaults to legacy17m.")
+    sp.add_argument("--brain-model", default=None, help="Brain model ref for the selected backend. Defaults to active.")
     sp.set_defaults(func=command_brain_info)
 
     sp = sub.add_parser("health")
