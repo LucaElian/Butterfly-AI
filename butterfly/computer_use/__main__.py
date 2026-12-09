@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sys
 
-from .observer import ObservationError, save_capture, resolve_window
+from .observer import ObservationError, save_capture, resolve_window, inspect_matches
 
 
 def parser():
@@ -18,6 +18,7 @@ def parser():
     target = inspect.add_mutually_exclusive_group(required=True)
     target.add_argument("--hwnd", type=lambda s: int(s, 0))
     target.add_argument("--title", help="Exact title or unique title substring")
+    inspect.add_argument("--all-matches", action="store_true", help="Read-only diagnostic of up to five matching windows; requires --title")
     inspect.add_argument("--max-depth", type=int, default=3)
     inspect.add_argument("--max-nodes", type=int, default=80)
     capture = sub.add_parser("capture", help="Explicitly save a monitor screenshot locally")
@@ -37,12 +38,18 @@ def main(argv=None, *, observer=None):
         elif args.command == "windows":
             result = [asdict(w) for w in observer.windows()]
         elif args.command == "inspect":
-            hwnd = args.hwnd
-            if args.title is not None:
-                hwnd = resolve_window(observer.windows(), args.title).hwnd
-            if hwnd is None or hwnd <= 0:
-                raise ObservationError("A positive window handle is required")
-            result = observer.inspect(hwnd, max_depth=args.max_depth, max_nodes=args.max_nodes)
+            if args.all_matches:
+                if args.title is None:
+                    raise ObservationError("--all-matches requires --title")
+                result = inspect_matches(observer, args.title,
+                                         max_depth=args.max_depth, max_nodes=args.max_nodes)
+            else:
+                hwnd = args.hwnd
+                if args.title is not None:
+                    hwnd = resolve_window(observer.windows(), args.title).hwnd
+                if hwnd is None or hwnd <= 0:
+                    raise ObservationError("A positive window handle is required")
+                result = observer.inspect(hwnd, max_depth=args.max_depth, max_nodes=args.max_nodes)
         else:
             result = {"saved": str(save_capture(observer, args.monitor, args.output))}
         print(json.dumps(result, indent=2, ensure_ascii=True))

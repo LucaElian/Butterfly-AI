@@ -70,3 +70,40 @@ def test_attempts_bounded():
     result = inspect_candidates(list(range(1, 20)), lambda _: Node(), describe,
                                 max_depth=3, max_nodes=10)
     assert len(result["attempts"]) == 8
+
+
+def test_all_matches_diagnostic(capsys):
+    class Observer:
+        def windows(self):
+            return [window(1, "Calculator"), window(2, "Calculator"), window(3, "Calculator settings")]
+        def inspect(self, hwnd, **kwargs):
+            if hwnd == 1:
+                raise ObservationError("closed")
+            return {"status": "controls_detected", "controls": [
+                {"name": "One", "control_type": "Button", "automation_id": "num1",
+                 "enabled": True, "visible": True}]}
+    assert main(["inspect", "--title", "Calculator", "--all-matches"], observer=Observer()) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["matches"] == 2
+    assert result["action_target_selected"] is False
+    assert result["reports"][0]["status"] == "error"
+    assert result["reports"][1]["interactive_count"] == 1
+    assert result["reports"][1]["interactive_sample"][0]["automation_id"] == "num1"
+
+
+def test_all_matches_limit(capsys):
+    class Observer:
+        def windows(self):
+            return [window(i, "Calculator") for i in range(1, 9)]
+        def inspect(self, hwnd, **kwargs):
+            return {"controls": []}
+    assert main(["inspect", "--title", "Calculator", "--all-matches"], observer=Observer()) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["matches"] == 8
+    assert result["skipped"] == 3
+    assert len(result["reports"]) == 5
+
+
+def test_all_matches_requires_title(capsys):
+    assert main(["inspect", "--hwnd", "42", "--all-matches"], observer=object()) == 1
+    assert "requires --title" in capsys.readouterr().err

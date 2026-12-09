@@ -104,8 +104,8 @@ def save_capture(observer: Observer, index: int, output: Path) -> Path:
     return output
 
 
-def resolve_window(windows: list[Window], title: str) -> Window:
-    """Prefer exact titles; never silently select an ambiguous target."""
+def matching_windows(windows: list[Window], title: str) -> list[Window]:
+    """Prefer exact titles to substrings, deduplicated by HWND."""
     query = title.strip().casefold()
     if not query:
         raise ObservationError("A non-empty window title is required")
@@ -113,9 +113,51 @@ def resolve_window(windows: list[Window], title: str) -> Window:
     matches = exact or [w for w in windows if query in w.title.casefold()]
     if not matches:
         raise ObservationError("No matching open window")
+    return list({w.hwnd: w for w in matches}.values())
+
+
+def resolve_window(windows: list[Window], title: str) -> Window:
+    """Require a unique target for individual operations."""
+    matches = matching_windows(windows, title)
     if len(matches) != 1:
         raise ObservationError("Ambiguous window title; specify a unique title or --hwnd")
     return matches[0]
+
+
+def inspect_matches(observer: Observer, title: str, *, max_depth: int, max_nodes: int) -> dict:
+    """Read-only diagnostic: report each candidate without choosing an action target."""
+    if not 0 <= max_depth <= 8 or not 1 <= max_nodes <= 250:
+        raise ObservationError("max_depth must be 0..8 and max_nodes 1..250")
+    matches = matching_windows(observer.windows(), title)
+    # Prefer non-minimized windows; never bring them to the foreground.
+    matches.sort(key=lambda w: (w.minimized, w.hwnd))
+    reports = []
+    for window in matches[:5]:
+        try:
+            result = observer.inspect(window.hwnd, max_depth=max_depth, max_nodes=max_nodes)
+            controls = result.get("controls", [])
+            interactive = [c for c in controls if c.get("control_type") in {
+                "Button", "Edit", "CheckBox", "RadioButton", "ComboBox", "MenuItem",
+                "Hyperlink", "ListItem", "Slider", "ToggleButton"
+            } and c.get("enabled") and c.get("visible")]
+            reports.append({
+                "window": result.get("window", asdict(window)),
+                "status": result.get("status", "unknown"),
+                "control_count": len(controls),
+                "interactive_count": len(interactive),
+                "interactive_sample": [
+                    {k: c.get(k) for k in ("name", "control_type", "automation_id")}
+                    for c in interactive[:12]
+                ],
+                "attempts": result.get("attempts", []),
+                "errors": result.get("errors", 0),
+                "truncated": result.get("truncated", False),
+            })
+        except (ObservationError, OSError) as exc:
+            reports.append({"window": asdict(window), "status": "error", "error": str(exc)})
+    return {"mode": "read_only_diagnostic", "matches": len(matches),
+            "skipped": max(0, len(matches) - 5), "reports": reports,
+            "action_target_selected": False}
 
 
 def inspect_candidates(handles, get_root, describe, *, max_depth, max_nodes):

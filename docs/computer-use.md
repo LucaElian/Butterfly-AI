@@ -61,3 +61,15 @@ window. The JSON includes the chosen source handle, attempted roots, and
 a limited-tree status when no richer accessibility tree is found.
 This does not guarantee support for every application, and it does not
 perform OCR or issue inputs. Each root has its own bounded traversal.
+
+
+For duplicate window titles, run a read-only diagnostic without selecting HWNDs:
+
+```bash
+python -m butterfly.computer_use inspect --title Calculator --all-matches --max-depth 5 --max-nodes 150
+```
+
+This reports up to five matching windows, accessible control counts, a small
+sample of enabled visible interactive controls, and errors for individual
+windows. No target is selected for execution. Review window titles and
+control labels for private information before sharing output.
