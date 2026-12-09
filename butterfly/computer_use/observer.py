@@ -102,3 +102,40 @@ def save_capture(observer: Observer, index: int, output: Path) -> Path:
     with output.open("xb") as f:
         f.write(data)
     return output
+
+
+def resolve_window(windows: list[Window], title: str) -> Window:
+    """Prefer exact titles; never silently select an ambiguous target."""
+    query = title.strip().casefold()
+    if not query:
+        raise ObservationError("A non-empty window title is required")
+    exact = [w for w in windows if w.title.casefold() == query]
+    matches = exact or [w for w in windows if query in w.title.casefold()]
+    if not matches:
+        raise ObservationError("No matching open window")
+    if len(matches) != 1:
+        raise ObservationError("Ambiguous window title; specify a unique title or --hwnd")
+    return matches[0]
+
+
+def inspect_candidates(handles, get_root, describe, *, max_depth, max_nodes):
+    """Try the chosen root and a bounded number of native descendant roots."""
+    attempts = []
+    best = None
+    for hwnd in list(dict.fromkeys(handles))[:8]:
+        try:
+            root = get_root(hwnd)
+            result = collect_controls(root, describe, max_depth=max_depth, max_nodes=max_nodes)
+            attempts.append({"hwnd": hwnd, "controls": len(result["controls"]),
+                             "errors": result["errors"]})
+            if best is None or len(result["controls"]) > len(best["controls"]):
+                best = {**result, "source_hwnd": hwnd}
+            # The top-level provider exposed descendants: no fallback needed.
+            if hwnd == handles[0] and len(result["controls"]) > 1:
+                break
+        except Exception as exc:
+            attempts.append({"hwnd": hwnd, "error": type(exc).__name__})
+    if best is None:
+        raise ObservationError("UI Automation could not inspect any selected window root")
+    return {**best, "attempts": attempts,
+            "status": "controls_detected" if len(best["controls"]) > 1 else "limited_tree"}

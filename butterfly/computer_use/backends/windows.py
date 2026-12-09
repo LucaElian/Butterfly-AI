@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sys
 from ..observer import (
-    Rect, Monitor, Window, Control, ObservationError, collect_controls,
+    Rect, Monitor, Window, Control, ObservationError, inspect_candidates,
 )
 
 
@@ -70,11 +70,30 @@ class WindowsObserver:
             raise ObservationError("Window is no longer available; list windows again")
         try:
             from pywinauto import Desktop
-            root = Desktop(backend="uia").window(handle=hwnd).wrapper_object()
+            desktop = Desktop(backend="uia")
         except Exception as exc:
-            raise ObservationError(f"UI Automation could not inspect this window: {exc}") from exc
+            raise ObservationError(f"UI Automation could not initialize: {exc}") from exc
+
+        # Some applications expose a native hosting window with a separate UIA root.
+        # Only inspect descendants of the explicitly selected window.
+        children = []
+        def collect_child(child, _):
+            if len(children) < 7 and self.gui.IsWindowVisible(child):
+                children.append(child)
+            return True
+        try:
+            self.gui.EnumChildWindows(hwnd, collect_child, None)
+        except self.win_error:
+            pass
+
+        def get_root(candidate):
+            if candidate != hwnd and not self.gui.IsChild(hwnd, candidate):
+                raise ObservationError("Child window is no longer part of target")
+            return desktop.window(handle=candidate).wrapper_object()
+
         from dataclasses import asdict
-        result = collect_controls(root, self._describe, max_depth=max_depth, max_nodes=max_nodes)
+        result = inspect_candidates([hwnd, *children], get_root, self._describe,
+                                    max_depth=max_depth, max_nodes=max_nodes)
         after = self._window(hwnd)
         if after is None or after.pid != before.pid:
             raise ObservationError("Window changed during inspection; discard this observation")

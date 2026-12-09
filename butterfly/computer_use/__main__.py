@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sys
 
-from .observer import ObservationError, save_capture
+from .observer import ObservationError, save_capture, resolve_window
 
 
 def parser():
@@ -15,7 +15,9 @@ def parser():
     sub.add_parser("monitors", help="List physical monitors")
     sub.add_parser("windows", help="List visible top-level windows")
     inspect = sub.add_parser("inspect", help="Inspect one window's accessibility tree")
-    inspect.add_argument("--hwnd", type=lambda s: int(s, 0), required=True)
+    target = inspect.add_mutually_exclusive_group(required=True)
+    target.add_argument("--hwnd", type=lambda s: int(s, 0))
+    target.add_argument("--title", help="Exact title or unique title substring")
     inspect.add_argument("--max-depth", type=int, default=3)
     inspect.add_argument("--max-nodes", type=int, default=80)
     capture = sub.add_parser("capture", help="Explicitly save a monitor screenshot locally")
@@ -35,9 +37,12 @@ def main(argv=None, *, observer=None):
         elif args.command == "windows":
             result = [asdict(w) for w in observer.windows()]
         elif args.command == "inspect":
-            if args.hwnd <= 0:
+            hwnd = args.hwnd
+            if args.title is not None:
+                hwnd = resolve_window(observer.windows(), args.title).hwnd
+            if hwnd is None or hwnd <= 0:
                 raise ObservationError("A positive window handle is required")
-            result = observer.inspect(args.hwnd, max_depth=args.max_depth, max_nodes=args.max_nodes)
+            result = observer.inspect(hwnd, max_depth=args.max_depth, max_nodes=args.max_nodes)
         else:
             result = {"saved": str(save_capture(observer, args.monitor, args.output))}
         print(json.dumps(result, indent=2, ensure_ascii=True))

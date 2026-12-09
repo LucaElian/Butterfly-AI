@@ -45,3 +45,19 @@ environment before adding any execution capability.
 
 Next phase: explicit, narrowly scoped, independently verified UI actions in a
 test application, with authorization and no global input fallback.
+
+
+## Automatic target selection and fallback
+
+```bash
+python -m butterfly.computer_use inspect --title Calculator --max-depth 5 --max-nodes 150
+```
+
+Open the target application first. Exact title matches take priority over
+substring matches; ambiguous matches are rejected instead of guessing.
+When UIA exposes only an outer container, the observer also tries up to
+seven visible native descendant window handles, scoped to the selected
+window. The JSON includes the chosen source handle, attempted roots, and
+a limited-tree status when no richer accessibility tree is found.
+This does not guarantee support for every application, and it does not
+perform OCR or issue inputs. Each root has its own bounded traversal.
