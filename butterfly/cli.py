@@ -429,6 +429,22 @@ def command_autonomy_plan(_args):
     print_plan(capability_snapshot(force_baseline=False))
 
 
+def command_self_diagnose(_args):
+    from contextlib import redirect_stdout
+    from .learning.self_diagnosis import diagnose
+
+    # The existing dry-run prints progress; keep stdout machine-readable.
+    try:
+        with redirect_stdout(sys.stderr):
+            report = diagnose()
+    except (RuntimeError, OSError, ValueError) as exc:
+        print(f"Self-diagnosis failed: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    print(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False))
+    if report["status"] != "complete":
+        raise SystemExit(1)
+
+
 def command_route(args):
     from .runtime import route_deterministic
     from .tool_router import determine_tool_route
@@ -638,6 +654,9 @@ def build_parser():
 
     sp = sub.add_parser("capabilities")
     sp.set_defaults(func=command_capabilities)
+
+    sp = sub.add_parser("self-diagnose", help="Evaluate the learning seed and explain the next autonomous lesson")
+    sp.set_defaults(func=command_self_diagnose)
 
     sp = sub.add_parser("autonomy-plan")
     sp.set_defaults(func=command_autonomy_plan)
