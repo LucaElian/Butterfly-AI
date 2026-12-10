@@ -70,3 +70,50 @@ def test_runtime_native_respond_uses_answer_without_legacy_extraction():
 def test_runtime_rejects_dual_brain():
     with pytest.raises(ValueError, match="either"):
         ButterflyRuntime(brain_backend=object(), native_chat_backend=OllamaChatBackend(Candidate()))
+
+
+@pytest.mark.parametrize("prompt", ["hola", "pero nomas te dije hola", "buenas tardes", "gracias por la ayuda"])
+def test_native_conversation_does_not_query_knowledge(monkeypatch, prompt):
+    def unexpected(*args, **kwargs):
+        pytest.fail("ordinary conversation should not instantiate KnowledgeStore")
+    monkeypatch.setattr("butterfly.runtime.KnowledgeStore", unexpected)
+    candidate = Candidate()
+    runtime = ButterflyRuntime(native_chat_backend=OllamaChatBackend(candidate))
+    result = runtime.respond(prompt)
+    assert result.route == "neural"
+    assert result.answer == "Respuesta"
+    assert result.metadata["tool_route"]["route"] == "ANSWER"
+    assert candidate.calls[0][1]["messages"][-1]["content"] == prompt
+
+
+@pytest.mark.parametrize("prompt,mode", [("/memory Ruby", "memory"), ("/search Ruby", "web")])
+def test_native_explicit_retrieval_keeps_knowledge_route(monkeypatch, prompt, mode):
+    store = object()
+    monkeypatch.setattr("butterfly.runtime.KnowledgeStore", lambda: store)
+    calls = []
+    def retrieve(query, *, mode, store):
+        calls.append((query, mode, store))
+        return {"answer": "Resultado de consulta", "route": mode}
+    monkeypatch.setattr("butterfly.runtime.answer_knowledge_query", retrieve)
+    candidate = Candidate()
+    result = ButterflyRuntime(native_chat_backend=OllamaChatBackend(candidate)).respond(prompt)
+    assert result.answer == "Resultado de consulta"
+    assert calls == [("Ruby", mode, store)]
+    assert not candidate.calls
+
+
+def test_native_keeps_deterministic_calculation(monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("calculation should not invoke knowledge or native model")
+    monkeypatch.setattr("butterfly.runtime.KnowledgeStore", unexpected)
+    candidate = Candidate()
+    result = ButterflyRuntime(native_chat_backend=OllamaChatBackend(candidate)).respond("2 + 2")
+    assert "4" in result.answer
+    assert not candidate.calls
+
+
+def test_native_keeps_unsupported_action_guard(monkeypatch):
+    candidate = Candidate()
+    result = ButterflyRuntime(native_chat_backend=OllamaChatBackend(candidate)).respond("manda un mail")
+    assert result.route != "neural"
+    assert not candidate.calls

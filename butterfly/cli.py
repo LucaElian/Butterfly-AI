@@ -68,6 +68,9 @@ def command_chat(args):
             print(f"Experimental chat blocked: {exc}", file=sys.stderr)
             continue
         print("Butterfly >", response.answer)
+        if getattr(args, "show_route", False):
+            decision = response.metadata.get("tool_route", {})
+            print(f"[Route: {response.route}; decision: {decision.get('reason_code', 'runtime')}]")
         if response.metadata.get("generation", {}).get("done_reason") == "length":
             print("[Response reached its token limit.]")
         history.append((prompt, response.answer))
@@ -565,6 +568,7 @@ def build_parser():
     sp.add_argument("--brain-model", default=None, help="Brain model ref for the selected backend. Defaults to active.")
     sp.add_argument("--workspace", default=None, help="Workspace root for local file/tool references. Defaults to the current directory.")
     sp.add_argument("--vnext-model", default=None, help="Explicit experimental local Ollama chat model; no legacy checkpoint training")
+    sp.add_argument("--show-route", action="store_true", help="Print actual runtime route and decision reason")
     sp.set_defaults(func=command_chat)
 
     sp = sub.add_parser("evaluate")

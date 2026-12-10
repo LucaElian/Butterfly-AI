@@ -6,9 +6,15 @@ Run with Autonomy idle; Ollama must already contain the chosen local model.
 python -m butterfly chat --vnext-model llama3.1:8b --max-tokens 384 --temperature 0
 ```
 
-This uses the existing ButterflyRuntime, including its unchanged deterministic
-routing, local tools, action planning and confirmation requirements. Only the
-neural fallback uses the new native chat protocol. The adapter never supplies
+This uses the existing ButterflyRuntime, including deterministic safety
+decisions, local tools, action planning and confirmation requirements. The
+native conversation policy does not query knowledge for every message or
+allow the legacy learned classifier to preempt conversation. Explicit
+retrieval, freshness and other deterministic tool routes remain available;
+unclassified messages use the native brain. This is an interim policy, not
+a learned semantic tool selector. Legacy routing is unchanged. Add
+`--show-route` to display the selected route and reason during chat.
+Only the neural fallback uses the new native chat protocol. The adapter never supplies
 tools to Ollama and rejects returned tool calls. Generated text is not
 executed by this adapter. The legacy BrainBackend interface and registry
 remain unchanged; vNext is not installed as a trainable checkpoint. This is

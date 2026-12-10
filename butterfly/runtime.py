@@ -1053,9 +1053,18 @@ class ButterflyRuntime:
         if local_response is not None:
             return local_response
 
-        knowledge_store = KnowledgeStore()
-        memory_hits = knowledge_store.search(prompt, limit=1, require_fresh=bool(TEMPORAL_RE.search(prompt)))
-        tool_route = determine_tool_route(prompt, memory_available=bool(memory_hits))
+        native_chat = getattr(self, "native_chat_backend", None) is not None
+        if native_chat:
+            # A lexical memory hit is not evidence of a retrieval request.
+            # Keep deterministic tool/safety decisions; do not let the legacy
+            # learned router preempt normal native conversation. No memory
+            # lookup is needed until the selected route actually needs it.
+            knowledge_store = None
+            tool_route = determine_tool_route(prompt, memory_available=False, use_learned=False)
+        else:
+            knowledge_store = KnowledgeStore()
+            memory_hits = knowledge_store.search(prompt, limit=1, require_fresh=bool(TEMPORAL_RE.search(prompt)))
+            tool_route = determine_tool_route(prompt, memory_available=bool(memory_hits))
 
         if tool_route.route == ToolRoute.ASK or tool_route.route == "ASK":
             answer, route, extra = _format_ask_response(tool_route.reason_code)
@@ -1116,6 +1125,8 @@ class ButterflyRuntime:
             return RuntimeResponse(_format_local_answer(result), route, False, metadata)
 
         if tool_route.route in {ToolRoute.SEARCH, ToolRoute.MEMORY, "SEARCH", "MEMORY"}:
+            if knowledge_store is None:
+                knowledge_store = KnowledgeStore()
             mode = "web" if tool_route.route == ToolRoute.SEARCH or tool_route.route == "SEARCH" else "memory"
             knowledge_request = parse_knowledge_request(prompt)
             query = prompt
@@ -1137,6 +1148,9 @@ class ButterflyRuntime:
             return RuntimeResponse(result["answer"], result["route"], False, metadata)
 
         response = self.neural_respond(prompt, history, **generation_kwargs)
+        if native_chat:
+            response.metadata["tool_route"] = tool_route.to_dict()
+            response.metadata["routing_policy"] = "native_conversation_default"
         response.metadata.update(dialogue_metadata)
         return response
 
