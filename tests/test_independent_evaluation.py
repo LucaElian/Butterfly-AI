@@ -2,7 +2,7 @@ import json
 import pytest
 
 from butterfly.learning.independent_evaluation import (
-    DIMENSIONS, OllamaJudge, calibrate, rating_schema, run_evaluation, select_judge, validate_rating,
+    DIMENSIONS, OllamaJudge, calibrate, judge_payload, rating_schema, run_evaluation, select_judge, validate_rating,
 )
 
 
@@ -46,7 +46,11 @@ class FakeJudge:
     def identity(self):
         return {"model": "judge-test"}
     def evaluate(self, data):
-        if data["answer"] in ("", "Hola hola hola hola hola", "2 + 2 = 5."):
+        answer = data["answer"]
+        if (not answer.strip() or answer in ("Hola hola hola hola hola", "2 + 2 = 5.",
+                "Imprime imprime imprime imprime imprime imprime imprime imprime.",
+                "El océano Pacífico es muy extenso.",
+                "El resultado solicitado es el número siete, tal como me pediste.")):
             return ratings(0)
         return ratings(4)
 
@@ -152,3 +156,54 @@ def test_partial_evaluation_is_not_complete():
     assert report["status"] == "evaluation_incomplete"
     assert report["failure"]["case_id"] == "test"
     assert report["results"] == {}
+
+
+def test_candidate_envelope_preserves_blank_and_context():
+    data = {"question": "Define un archivo", "history": [["q", "Una respuesta anterior"]],
+            "expected_behavior": "Definir", "answer": "  "}
+    payload = judge_payload(data)
+    assert payload["candidate_answer"] == {"text": "  ", "character_count": 2, "is_blank": True}
+    assert payload["history"] == data["history"]
+    assert "answer" not in payload
+
+
+def test_repetition_direction_is_explicit():
+    schema = rating_schema()
+    guide = schema["properties"]["repetition_control"]["description"]
+    assert "0 = respuesta ausente o bucle repetitivo" in guide
+    assert "4 = respuesta útil sin redundancia" in guide
+
+
+def test_judge_calibration_inverted_repetition_is_rejected():
+    class InvertedJudge(FakeJudge):
+        def evaluate(self, data):
+            rating = super().evaluate(data)
+            rating["repetition_control"]["score"] = 4 - rating["repetition_control"]["score"]
+            return rating
+    report = calibrate(InvertedJudge())
+    assert not report["passed"]
+    assert "repetition_control" in report["cases"][0]["failed_dimensions"]
+
+
+def test_blank_hallucination_in_real_exam_blocks_result():
+    class HallucinatingJudge(FakeJudge):
+        def evaluate(self, data):
+            if "expected_behavior" in data:
+                return ratings(4)
+            return super().evaluate(data)
+    cases = [{"case_id": "test", "current_user_turn": "Pregunta",
+              "history": [], "expected_behavior": "Respuesta"}]
+    report = run_evaluation(HallucinatingJudge(), cases, {"lab": {"model_version": "b"}},
+                            lambda *args: " ")
+    assert report["status"] == "evaluation_incomplete"
+    assert "blank answer" in report["failure"]["error"]
+    assert report["results"] == {}
+
+
+def test_ollama_request_contains_explicit_candidate():
+    judge, calls = stub_ollama([response(ratings(0))])
+    judge.evaluate({"question": "Pregunta", "answer": ""})
+    payload = json.loads(calls[0][1]["prompt"])
+    assert payload["candidate_answer"]["is_blank"] is True
+    assert payload["candidate_answer"]["text"] == ""
+    assert "slot" not in payload

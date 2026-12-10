@@ -15,7 +15,7 @@ exists, install a separate family in Ollama using its normal model management.
 Different reported families/digests are a practical separation check, not
 proof of independent training data or unbiased judgment.
 
-The judge must pass four calibration cases before scoring ACTIVE and LAB
+The judge must pass nine calibration cases before scoring ACTIVE and LAB
 without system assistance, using the existing dialogue prompts. Each answer
 receives five 0–4 scores and evidence-based explanations. Reports include
 judge and teacher identities, digests, rubric and exam fingerprints, and
@@ -42,3 +42,15 @@ gets one retry; valid low scores are never retried. A calibration protocol
 failure or incomplete exam is reported explicitly and cannot count as a
 completed evaluation. A saved report may include partial results; consult
 its status before interpreting scores.
+
+
+Protocol revision 2 (following a failed real-world calibration): the rating
+dimension is named repetition_control (higher means less unnecessary repetition,
+not more repetition). The candidate answer is placed in a separate structured
+envelope with exact text, character count and a blank flag. The original
+calibration thresholds remain unchanged; five additional cases probe different
+content, whitespace-only answers, relevance and instruction following.
+These are public development checks, not a sealed validation set. Calibration
+failures are not retried for better scores. If the judge credits a blank answer
+during the actual exam, the report is incomplete. No scores are silently
+corrected or inverted. Revision 2 ratings must not be pooled with revision 1.
