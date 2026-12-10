@@ -449,6 +449,19 @@ def command_autonomy_plan(_args):
     print_plan(capability_snapshot(force_baseline=False))
 
 
+def command_semantic_routing(args):
+    from .learning.semantic_routing import diagnose, summarize
+
+    try:
+        report = diagnose(args.model)
+    except (RuntimeError, OSError, ValueError) as exc:
+        print(f"Semantic routing diagnostic blocked: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    print(json.dumps(summarize(report), indent=2, ensure_ascii=False))
+    if report["status"] != "complete":
+        raise SystemExit(1)
+
+
 def command_vnext_probe(args):
     from .learning.vnext_probe import probe, summarize
 
@@ -719,6 +732,10 @@ def build_parser():
 
     sp = sub.add_parser("capabilities")
     sp.set_defaults(func=command_capabilities)
+
+    sp = sub.add_parser("semantic-routing", help="Compare routing predictions without executing tools")
+    sp.add_argument("--model", required=True)
+    sp.set_defaults(func=command_semantic_routing)
 
     sp = sub.add_parser("vnext-probe", help="Test an installed pretrained model without changing registered brains")
     sp.add_argument("--model", required=True)

@@ -7,7 +7,7 @@ from .learning.vnext_probe import LocalChatCandidate
 
 CONTEXT_TOKENS = 4096
 SYSTEM = (
-    "Sos Butterfly, un asistente local. Respondé al turno actual en español salvo "
+    "Tu nombre es Butterfly. Eres un asistente local. Respondé al turno actual en español salvo "
     "que el usuario pida otro idioma. Usá el historial cuando corresponda. "
     "Si falta un referente, pedí una aclaración específica. "
     "No afirmes haber leído archivos, ejecutado acciones o consultado herramientas "
