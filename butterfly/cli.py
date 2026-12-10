@@ -27,12 +27,21 @@ def command_chat(args):
     from .runtime import ButterflyRuntime
     from .training.runtime import best_device
 
-    try:
-        brain = load_brain_backend(args.brain, model_ref=args.brain_model, device=best_device())
-    except BrainBackendError as exc:
-        _exit_backend_error(exc)
     workspace = Path(args.workspace).resolve(strict=False) if args.workspace else Path.cwd().resolve(strict=False)
-    runtime = ButterflyRuntime(brain_backend=brain, workspace_root=workspace)
+    try:
+        if args.vnext_model:
+            if args.brain is not None or args.brain_model is not None:
+                raise ValueError("--vnext-model cannot be combined with --brain or --brain-model")
+            from .vnext_chat import OllamaChatBackend
+            native = OllamaChatBackend.from_config(args.vnext_model)
+            runtime = ButterflyRuntime(native_chat_backend=native, workspace_root=workspace)
+            print("Experimental native chat:", native.model_metadata()["model_version"])
+            print("Inference only; existing action confirmation rules remain in force.")
+        else:
+            brain = load_brain_backend(args.brain, model_ref=args.brain_model, device=best_device())
+            runtime = ButterflyRuntime(brain_backend=brain, workspace_root=workspace)
+    except (BrainBackendError, RuntimeError, OSError, ValueError) as exc:
+        _exit_backend_error(exc)
     print("ButterflyAI unified local chat. Ctrl+C to exit.")
     print(f"Workspace: {workspace}")
     print(f"Install root: {runtime.install_root}")
@@ -45,14 +54,22 @@ def command_chat(args):
             return
         if not prompt:
             continue
-        response = runtime.respond(
-            prompt,
-            history,
-            max_new_tokens=args.max_tokens,
-            temperature=args.temperature,
-            repetition_penalty=args.repetition_penalty,
-        )
+        try:
+            response = runtime.respond(
+                prompt,
+                history,
+                max_new_tokens=args.max_tokens,
+                temperature=args.temperature,
+                repetition_penalty=args.repetition_penalty,
+            )
+        except (RuntimeError, OSError, ValueError) as exc:
+            if not args.vnext_model:
+                raise
+            print(f"Experimental chat blocked: {exc}", file=sys.stderr)
+            continue
         print("Butterfly >", response.answer)
+        if response.metadata.get("generation", {}).get("done_reason") == "length":
+            print("[Response reached its token limit.]")
         history.append((prompt, response.answer))
 
 def command_evaluate(_args):
@@ -547,6 +564,7 @@ def build_parser():
     sp.add_argument("--brain", default=None, help="Brain backend id. Defaults to legacy17m.")
     sp.add_argument("--brain-model", default=None, help="Brain model ref for the selected backend. Defaults to active.")
     sp.add_argument("--workspace", default=None, help="Workspace root for local file/tool references. Defaults to the current directory.")
+    sp.add_argument("--vnext-model", default=None, help="Explicit experimental local Ollama chat model; no legacy checkpoint training")
     sp.set_defaults(func=command_chat)
 
     sp = sub.add_parser("evaluate")

@@ -9,7 +9,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-from .brain_backend import BrainBackend, coerce_brain_backend
+from .brain_backend import BrainBackend, NativeChatBackend, coerce_brain_backend
 from .config import ROOT, STATE_DIR
 from .epistemic.engine import EpistemicEngine
 from .knowledge import KnowledgeStore, TEMPORAL_RE, answer_knowledge_query
@@ -729,7 +729,11 @@ class ButterflyRuntime:
         *,
         workspace_root: str | Path | None = None,
         brain_backend: BrainBackend | None = None,
+        native_chat_backend: NativeChatBackend | None = None,
     ):
+        if native_chat_backend is not None and any(value is not None for value in (brain_backend, model, tokenizer)):
+            raise ValueError("Select either a legacy brain or a native chat brain")
+        self.native_chat_backend = native_chat_backend
         self.brain = coerce_brain_backend(brain_backend=brain_backend, model=model, tokenizer=tokenizer)
         self.model = model if model is not None else getattr(self.brain, "model", None)
         self.tokenizer = tokenizer if tokenizer is not None else getattr(self.brain, "tokenizer", None)
@@ -867,10 +871,22 @@ class ButterflyRuntime:
         repetition_penalty: float = 1.24,
         min_new_tokens: int = 1,
     ) -> RuntimeResponse:
+        history = history or []
+        native = getattr(self, "native_chat_backend", None)
+        if native is not None:
+            result = native.chat(
+                prompt, history[-4:], max_new_tokens=max_new_tokens,
+                temperature=temperature, top_k=top_k,
+                repetition_penalty=repetition_penalty, min_new_tokens=min_new_tokens,
+            )
+            return RuntimeResponse(
+                result["answer"], "neural", False,
+                {"capability": "neural", "native_chat": True,
+                 "model": native.model_metadata(),
+                 "generation": {key: value for key, value in result.items() if key != "answer"}},
+            )
         if self.brain is None:
             raise RuntimeError("No brain backend configured.")
-
-        history = history or []
         context = "".join(
             f"User: {user}\nButterfly: {answer}\n<END>\n"
             for user, answer in history[-4:]

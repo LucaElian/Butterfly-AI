@@ -91,6 +91,18 @@ class BrainBackend(Protocol):
         ...
 
 
+class NativeChatBackend(Protocol):
+    """Conversation inference only; does not imply legacy tokenizer/training support."""
+
+    def chat(self, prompt: str, history: list[tuple[str, str]], *,
+             max_new_tokens: int, temperature: float, top_k: int,
+             repetition_penalty: float, min_new_tokens: int) -> dict[str, Any]:
+        ...
+
+    def model_metadata(self) -> dict[str, Any]:
+        ...
+
+
 @dataclass
 class LegacyBrainBackend:
     model: Any
