@@ -1,8 +1,10 @@
 """Bounded real Windows UI practice. The model can only select an owned fixture button."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import traceback
 from pathlib import Path
 import secrets
 import subprocess
@@ -12,6 +14,7 @@ import time
 import uuid
 
 from .selftest import read_state, write_state
+from .windows_process import OwnedWindowsProcess
 from ..config import ROOT, save_json
 from ..learning.vnext_probe import LocalChatCandidate
 
@@ -214,6 +217,16 @@ def execute_episode(observe, decide, invoke, target):
     return {"status": "step_limit", "steps": steps}
 
 
+def resolve_fixture_pid(state, token, owns_live_pid):
+    """A PID from state is only a candidate, never proof of ownership."""
+    if state.get("token") != token:
+        raise RuntimeError("Fixture validation: token_mismatch")
+    pid = state.get("pid")
+    if type(pid) is not int or pid <= 0 or not owns_live_pid(pid):
+        raise RuntimeError("Fixture validation: process_outside_owned_job")
+    return pid
+
+
 def run(model):
     if sys.platform != "win32":
         raise RuntimeError("Windows is required for real UI practice")
@@ -224,48 +237,59 @@ def run(model):
     with tempfile.TemporaryDirectory(prefix="butterfly-practice-") as folder:
         path = Path(folder) / "state.json"
         cmd = [sys.executable, "-m", "butterfly.computer_use.practice"]
-        proc = subprocess.Popen([*cmd, "_fixture", str(path), token],
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                creationflags=subprocess.CREATE_NO_WINDOW)
-        try:
+        with OwnedWindowsProcess([*cmd, "_fixture", str(path), token]) as proc:
             deadline = time.monotonic() + 10
             while not path.exists():
                 if proc.poll() is not None or time.monotonic() >= deadline:
                     raise RuntimeError("Practice fixture did not start")
                 time.sleep(0.05)
+            initial = read_state(path)
+            pid = resolve_fixture_pid(initial, token, proc.owns_live_pid)
+            import win32gui as g
+            import win32process as p
+            hwnd = initial.get("hwnd")
+            validate_fixture_state(initial, token, pid, hwnd, g, p)
+            if initial["count"] != 0:
+                raise RuntimeError("Fixture initial counter is not zero")
+
             def child(*args):
-                result = subprocess.run([*cmd, "_inspect", str(path), token, str(proc.pid), *map(str, args)],
-                                        capture_output=True, encoding="utf-8", timeout=15,
-                                        creationflags=subprocess.CREATE_NO_WINDOW,
-                                        env={**os.environ, "PYTHONIOENCODING": "utf-8"})
-                if result.returncode:
-                    raise RuntimeError("Practice UI operation failed: " + (result.stderr or result.stdout)[-1000:])
-                return json.loads(result.stdout)
+                if not proc.owns_live_pid(pid):
+                    raise RuntimeError("Fixture process left owned job")
+                output = Path(folder) / ("probe-" + uuid.uuid4().hex + ".txt")
+                with OwnedWindowsProcess([*cmd, "_inspect", str(path), token, str(pid),
+                                          str(output), *map(str, args)]) as probe:
+                    code = probe.wait(15)
+                if not output.exists():
+                    raise RuntimeError("Practice UI operation produced no output")
+                raw = output.read_text(encoding="utf-8")
+                if code:
+                    raise RuntimeError("Practice UI operation failed: " + raw[-1500:])
+                return json.loads(raw)
+
             result = execute_episode(lambda: child(), lambda obs, goal: choose(candidate, obs, goal),
                                      lambda selected, count, goal: child(selected, count, goal), target)
             candidate.assert_unchanged()
             report = {"schema_version": 1, "advisory_only": True, "environment": "owned_disposable_win32_fixture",
                       "target": target, "candidate": candidate.identity(), "weights_changed": False,
-                      "learning_enabled": False, **result}
+                      "learning_enabled": False, "launcher_pid": proc.pid, "fixture_pid": pid,
+                      "fixture_in_owned_job": True, **result}
             path_report = ROOT / "reports" / "computer-practice-latest.json"
             report["saved_path"] = path_report.relative_to(ROOT).as_posix()
             save_json(path_report, report)
             return report
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=5)
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "_fixture":
         fixture(Path(sys.argv[2]), sys.argv[3])
-    elif len(sys.argv) in (5, 8) and sys.argv[1] == "_inspect":
-        inspect_or_invoke(Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]),
-                          *map(int, sys.argv[5:]))
+    elif len(sys.argv) in (6, 9) and sys.argv[1] == "_inspect":
+        with Path(sys.argv[5]).open("x", encoding="utf-8") as output:
+            try:
+                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                    inspect_or_invoke(Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]),
+                                      *map(int, sys.argv[6:]))
+            except Exception:
+                traceback.print_exc(file=output)
+                raise SystemExit(1)
     else:
         raise SystemExit("Use python -m butterfly computer-practice --model MODEL")

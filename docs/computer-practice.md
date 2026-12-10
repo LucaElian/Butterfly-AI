@@ -38,3 +38,18 @@ the selected control's ownership, class, ID, name and availability are
 checked again. Any activation remains a hard stop. No input fallback.
 These changes address plausible startup causes, but the actual cause of
 a prior generic identity error cannot be determined retrospectively.
+
+## Windows venv launcher ownership
+
+A Windows virtual environment may launch a second Python process. The
+launcher PID is not necessarily the process that owns the window. The
+fixture and each UIA subprocess now start suspended, are assigned to
+their own private Windows Job Object, and resume only after assignment.
+The actual PID reported by the fixture is accepted only if the OS confirms
+it is a live member of the fixture job, and the original token, HWND,
+window PID, title, class, and activation checks still pass. Job closure
+terminates the owned tree, including descendants on timeout. There is no
+fallback to trusting a reported PID or killing processes by name.
+A failure to establish job membership blocks the exercise. This change
+has not been validated on the target Windows host. The older standalone
+selftest is unchanged; use computer-practice for this integration.

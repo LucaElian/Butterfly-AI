@@ -94,3 +94,23 @@ def test_fixture_window_pid_mismatch_rejected():
     process.GetWindowThreadProcessId = lambda hwnd: (1, 8)
     with pytest.raises(RuntimeError, match="window_pid_mismatch"):
         validate_fixture_state(valid_state(), "token", 7, 42, FakeGui(), process)
+
+
+from butterfly.computer_use.practice import resolve_fixture_pid
+
+
+def test_fixture_pid_can_be_verified_job_descendant_not_launcher():
+    assert resolve_fixture_pid(valid_state(), "token", lambda pid: pid == 7) == 7
+
+
+@pytest.mark.parametrize("pid", [0, -1, True, "7", 8, None])
+def test_unowned_or_invalid_fixture_pid_rejected(pid):
+    state = valid_state()
+    state["pid"] = pid
+    with pytest.raises(RuntimeError, match="process_outside_owned_job"):
+        resolve_fixture_pid(state, "token", lambda value: value == 7)
+
+
+def test_token_checked_before_process_membership():
+    with pytest.raises(RuntimeError, match="token_mismatch"):
+        resolve_fixture_pid(valid_state(), "wrong", lambda pid: pytest.fail("Membership should not run"))
