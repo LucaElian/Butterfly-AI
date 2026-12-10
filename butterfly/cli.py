@@ -449,6 +449,20 @@ def command_autonomy_plan(_args):
     print_plan(capability_snapshot(force_baseline=False))
 
 
+def command_computer_practice(args):
+    from .computer_use.practice import run
+    import subprocess
+
+    try:
+        report = run(args.model)
+    except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        print(f"Computer practice blocked: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    if report["status"] != "goal_verified":
+        raise SystemExit(1)
+
+
 def command_vnext_transfer(args):
     from .learning.vnext_transfer import diagnose, summarize
 
@@ -754,6 +768,10 @@ def build_parser():
 
     sp = sub.add_parser("capabilities")
     sp.set_defaults(func=command_capabilities)
+
+    sp = sub.add_parser("computer-practice", help="Local model practices on its own disposable Windows UI")
+    sp.add_argument("--model", required=True)
+    sp.set_defaults(func=command_computer_practice)
 
     sp = sub.add_parser("vnext-transfer", help="Evaluate recovered lessons on new domains without task labels")
     sp.add_argument("--model", required=True)
