@@ -33,6 +33,13 @@ class MemoryStore:
                 quality REAL NOT NULL DEFAULT 0.0,
                 used_for_training INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS vnext_learning_packets (
+                packet_id TEXT PRIMARY KEY,
+                created_at TEXT NOT NULL,
+                model_digest TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status = 'experimental')
+            );
             CREATE TABLE IF NOT EXISTS claims (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 created_at TEXT NOT NULL,
@@ -60,6 +67,15 @@ class MemoryStore:
                 (utcnow(), task, context, json.dumps(actions or [], ensure_ascii=False), result, lesson, int(verified), quality),
             )
             return int(cur.lastrowid)
+
+    def stage_vnext_learning_packet(self, packet_id, model_digest, payload):
+        # Intentionally separate from approved_experiences: never legacy training input.
+        encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+        with self.connect() as c:
+            c.execute(
+                "INSERT OR IGNORE INTO vnext_learning_packets(packet_id,created_at,model_digest,payload,status) VALUES(?,?,?,?,?)",
+                (packet_id, utcnow(), model_digest, encoded, "experimental"),
+            )
 
     def add_claim(self, claim, status, confidence, method="", sources=None, evidence=""):
         with self.connect() as c:
