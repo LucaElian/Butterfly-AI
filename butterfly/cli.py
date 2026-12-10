@@ -429,6 +429,25 @@ def command_autonomy_plan(_args):
     print_plan(capability_snapshot(force_baseline=False))
 
 
+def command_independent_evaluate(args):
+    from .learning.independent_evaluation import diagnose
+
+    try:
+        report = diagnose(args.judge_model)
+    except (RuntimeError, OSError, ValueError) as exc:
+        print(f"Independent evaluation blocked: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    # Keep detailed evidence in the saved report, print a compact summary.
+    summary = {key: value for key, value in report.items() if key != "results"}
+    summary["results"] = {
+        slot: {key: value for key, value in result.items() if key != "rows"}
+        for slot, result in report["results"].items()
+    }
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
+    if report["status"] != "complete":
+        raise SystemExit(1)
+
+
 def command_self_diagnose(_args):
     from contextlib import redirect_stdout
     from .learning.self_diagnosis import diagnose
@@ -654,6 +673,10 @@ def build_parser():
 
     sp = sub.add_parser("capabilities")
     sp.set_defaults(func=command_capabilities)
+
+    sp = sub.add_parser("independent-evaluate", help="Advisory independent judge comparison of ACTIVE and LAB")
+    sp.add_argument("--judge-model", default=None)
+    sp.set_defaults(func=command_independent_evaluate)
 
     sp = sub.add_parser("self-diagnose", help="Evaluate the learning seed and explain the next autonomous lesson")
     sp.set_defaults(func=command_self_diagnose)

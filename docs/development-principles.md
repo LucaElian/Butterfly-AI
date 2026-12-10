@@ -35,6 +35,10 @@ Preferir descubrimiento de capacidades, datos y configuración sobre coordenadas
 
 Los umbrales adaptativos pueden ayudar a priorizar aprendizaje, pero no deben rebajar métricas protegidas ni alterar el examen para aprobar una candidata. Mantener casos inéditos y conjuntos de referencia independientes del entrenamiento. Generar material, recetas y casos automáticamente donde exista verificación suficiente.
 
+### Independencia de evaluación
+
+Separar quien aprende, quien genera material y quien evalúa. Mantener los exámenes internos como canarios de regresión; no tratarlos como prueba suficiente de inteligencia general. Las auditorías externas deben registrar identidad, rúbrica, evidencia, calibración y desacuerdos; el aprendiz no debe modificar las pruebas reservadas ni los criterios de promoción. No convertir un juez externo no calibrado en autoridad de promoción. Ver [independent-evaluation.md](independent-evaluation.md).
+
 ### Autonomía y seguridad
 
 - Los experimentos de modelos deben respetar los slots y las políticas vigentes. No asumir que la recuperación o el rollback de un nuevo componente ya existen: implementarlos y probarlos antes de depender de ellos.
