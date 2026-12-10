@@ -152,7 +152,7 @@ def run_transfer(cases, pool, choose, answer):
             "cases_with_retrieval": sum(bool(row["selected_ids"]) for row in rows), "rows": rows}
 
 
-def diagnose(model, seed=None):
+def diagnose(model, seed=None, embedding_model=None):
     from ..memory import MemoryStore
     from .teacher import load_teacher_config
 
@@ -164,15 +164,24 @@ def diagnose(model, seed=None):
     cases = build_transfer_cases(seed)
     groups, packet_ids = recover_lessons(MemoryStore().vnext_learning_packets(digest), digest, cases)
     pool = {fingerprint(example): example for examples in groups.values() for example in examples}
-    result = run_transfer(cases, pool, lambda request, available: select(candidate, request, available),
+    retrieval_metadata = None
+    choose = lambda request, available: select(candidate, request, available)
+    if embedding_model and pool:
+        from .embedding_retrieval import prepare
+        choose, retrieval_metadata = prepare(embedding_model, load_teacher_config()["ollama"]["base_url"],
+                                             pool, cases)
+    result = run_transfer(cases, pool, choose,
                           lambda case, examples: generate(candidate, case, examples))
     candidate.assert_unchanged()
     report = {"schema_version": 1, "advisory_only": True, "runtime_changed": False,
               "weights_changed": False, "created_at": datetime.now(timezone.utc).isoformat(),
               "seed": seed, "candidate": candidate.identity(), "recovered_packet_ids": packet_ids,
               "available_examples": len(pool), "exam_sha256": fingerprint(cases),
-              "selector_sha256": fingerprint(GUIDE), **result}
-    path = ROOT / "reports" / "vnext-transfer-latest.json"
+              "selector_sha256": fingerprint(retrieval_metadata["policy"] if retrieval_metadata else GUIDE),
+              "retrieval_method": "calibrated_embeddings" if embedding_model else "generative_selector",
+              "embedding_retrieval": retrieval_metadata, **result}
+    filename = "vnext-transfer-embedding-latest.json" if embedding_model else "vnext-transfer-latest.json"
+    path = ROOT / "reports" / filename
     report["saved_path"] = path.relative_to(ROOT).as_posix()
     save_json(path, report)
     return report

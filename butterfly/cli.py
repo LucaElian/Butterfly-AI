@@ -453,7 +453,7 @@ def command_vnext_transfer(args):
     from .learning.vnext_transfer import diagnose, summarize
 
     try:
-        report = diagnose(args.model, args.seed)
+        report = diagnose(args.model, args.seed, args.embedding_model)
     except (RuntimeError, OSError, ValueError) as exc:
         print(f"vNext transfer blocked: {exc}", file=sys.stderr)
         raise SystemExit(1)
@@ -758,6 +758,7 @@ def build_parser():
     sp = sub.add_parser("vnext-transfer", help="Evaluate recovered lessons on new domains without task labels")
     sp.add_argument("--model", required=True)
     sp.add_argument("--seed", type=int, default=None)
+    sp.add_argument("--embedding-model", default=None, help="Use an installed local encoder and calibrated abstention instead of generative selection")
     sp.set_defaults(func=command_vnext_transfer)
 
     sp = sub.add_parser("vnext-learn", help="Run a bounded local in-context learning experiment")

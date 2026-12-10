@@ -21,3 +21,29 @@ Reports are saved locally in reports/vnext-transfer-latest.json.
 ```bash
 python -m pytest tests/test_vnext_transfer.py -q
 ```
+
+## Independent embedding selector
+
+```bash
+ollama pull bge-m3
+python -m butterfly vnext-transfer --model llama3.1:8b --embedding-model bge-m3
+```
+
+The alternate method embeds current requests and verified example prompts
+using a local installed encoder. A separate 15-prompt relevance calibration
+sets per-example thresholds before validation prompts are embedded; at least
+two positives must exceed every calibration negative. No threshold is changed
+using evaluation outcomes. If separation fails, the example is disabled for
+that run. A valid empty selection is expected, not an error. At most two
+examples are retrieved. Calibration relevance labels are development data,
+not a sealed benchmark, and were designed after observing the first transfer
+failure; the fresh-seed transfer cases remain exploratory. Prompt-only
+retrieval does not yet resolve context-dependent references and topic
+similarity is not guaranteed to imply procedural usefulness.
+
+No default runtime changes or weight training. The old selector and its
+report are preserved. The alternative writes
+reports/vnext-transfer-embedding-latest.json and uses at most 30 local chat
+generations plus two bounded embedding batches. It does not download a model
+automatically. Use a separate seed to compare with the earlier experiment;
+do not infer controlled comparative accuracy across different seeds.
