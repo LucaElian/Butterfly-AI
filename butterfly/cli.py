@@ -429,6 +429,17 @@ def command_autonomy_plan(_args):
     print_plan(capability_snapshot(force_baseline=False))
 
 
+def command_generation_diagnostic(_args):
+    from .learning.generation_diagnostic import diagnose, summarize
+
+    try:
+        report = diagnose()
+    except (RuntimeError, OSError, ValueError) as exc:
+        print(f"Generation diagnostic blocked: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    print(json.dumps(summarize(report), indent=2, ensure_ascii=False))
+
+
 def command_independent_evaluate(args):
     from .learning.independent_evaluation import diagnose
 
@@ -673,6 +684,9 @@ def build_parser():
 
     sp = sub.add_parser("capabilities")
     sp.set_defaults(func=command_capabilities)
+
+    sp = sub.add_parser("generation-diagnostic", help="Compare decoding and cross-question answer diversity")
+    sp.set_defaults(func=command_generation_diagnostic)
 
     sp = sub.add_parser("independent-evaluate", help="Advisory independent judge comparison of ACTIVE and LAB")
     sp.add_argument("--judge-model", default=None)
