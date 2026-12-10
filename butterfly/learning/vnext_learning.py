@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 import random
+import re
 import secrets
 
 from ..config import ROOT, save_json
@@ -117,26 +118,143 @@ def decide(baseline, adapted):
     return "accepted_experimental"
 
 
-def run_cycle(seed, generate_answer):
+MAX_EXAMPLES_PER_FAMILY = 2
+SYNTHETIC_NAME = re.compile(r"[dv][0-9a-f]{12}_[0-9]{2}\.txt")
+
+
+def _names(value):
+    return set(SYNTHETIC_NAME.findall(json.dumps(value, ensure_ascii=False)))
+
+
+def validate_lesson(example):
+    """Recheck the original generator's task shape and answer."""
+    history = example["history"]
+    family = example["family"]
+    if len(history) != (2 if family == "correction" else 1):
+        return False
+    if any(not isinstance(pair, (list, tuple)) or len(pair) != 2
+           or not all(isinstance(value, str) for value in pair) for pair in history):
+        return False
+    names = SYNTHETIC_NAME.findall(history[0][0])
+    if len(names) != 3 or len(set(names)) != 3 or any(not name.startswith("d") for name in names):
+        return False
+    if list(history[0]) != [
+        f"Tenemos estos archivos en orden: {', '.join(names)}.",
+        f"Anotado: primero {names[0]}, segundo {names[1]}, tercero {names[2]}."
+    ]:
+        return False
+    if family == "correction" and list(history[1]) != [
+        "Seleccioná los tres para un resumen.", "Seleccionados los tres."
+    ]:
+        return False
+    ordinal = ("primero", "segundo", "tercero")
+    for pos in range(3):
+        if family == "reference":
+            prompt = f"¿Cuál es el {ordinal[pos]}? Respondé únicamente con el nombre del archivo."
+            if example["prompt"] == prompt and example["answer"] == names[pos]:
+                return True
+        elif family == "correction":
+            prompt = f"No, cambié de idea: solo el {ordinal[pos]}. Escribí únicamente su nombre."
+            if example["prompt"] == prompt and example["answer"] == names[pos]:
+                return True
+        else:
+            for second in range(3):
+                if second == pos:
+                    continue
+                prompt = (f"Devolvé el {ordinal[pos]} y luego el {ordinal[second]}, "
+                          "separados por una barra vertical |, sin espacios ni otra explicación.")
+                if example["prompt"] == prompt and example["answer"] == names[pos] + "|" + names[second]:
+                    return True
+    return False
+
+
+def recover_lessons(packets, model_digest, cases):
+    """Select bounded material before observing answers; old pilot packets compatible."""
+    current_names = _names(cases)
+    selected, used_packets, seen = {}, [], set()
+    for packet_id, raw in packets:
+        try:
+            packet = json.loads(raw)
+            if (not isinstance(packet, dict) or fingerprint(packet) != packet_id
+                    or packet["candidate"]["digest"] != model_digest
+                    or packet["policy"] != POLICY
+                    or fingerprint(packet["lessons"]) != packet["lesson_sha256"]
+                    or decide(packet["baseline"], packet["adapted"]) != "accepted_experimental"):
+                continue
+            groups = packet["lessons"]
+            if not isinstance(groups, dict):
+                continue
+            contributed = False
+            for family in FAMILIES:
+                examples = groups.get(family, [])
+                if not isinstance(examples, list):
+                    continue
+                for example in examples:
+                    if len(selected.get(family, [])) >= MAX_EXAMPLES_PER_FAMILY:
+                        break
+                    if (not isinstance(example, dict)
+                            or set(example) != {"family", "history", "prompt", "answer", "verification"}
+                            or example["family"] != family
+                            or example["verification"] != "deterministic_synthetic_exact_match"
+                            or not isinstance(example["history"], (list, tuple))
+                            or not isinstance(example["prompt"], str)
+                            or not isinstance(example["answer"], str)
+                            or len(json.dumps(example, ensure_ascii=False)) > 1200
+                            or not _names(example) or current_names & _names(example)
+                            or not validate_lesson(example)):
+                        continue
+                    digest = fingerprint(example)
+                    if digest in seen:
+                        continue
+                    seen.add(digest)
+                    selected.setdefault(family, []).append(example)
+                    contributed = True
+            if contributed:
+                used_packets.append(packet_id)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return selected, used_packets
+
+
+def run_cycle(seed, generate_answer, packets=(), model_digest=None):
     cases = build_cases(seed)
-    development = assess(cases["development"], generate_answer, {})
-    lessons = {}
+    prior, packet_ids = recover_lessons(packets, model_digest, cases)
+    development = assess(cases["development"], generate_answer, prior)
+    # Freeze recovered and fresh examples before observing validation.
+    lessons = {family: list(examples) for family, examples in prior.items()}
+    new_counts = {}
     for case, row in zip(cases["development"], development):
         if not row["correct"]:
-            lessons.setdefault(case["family"], []).append(make_lesson(case))
-    # Freeze the lesson set BEFORE any validation response is observed.
+            family = case["family"]
+            lessons.setdefault(family, []).append(make_lesson(case))
+            lessons[family] = lessons[family][-MAX_EXAMPLES_PER_FAMILY:]
+            new_counts[family] = new_counts.get(family, 0) + 1
     lesson_digest = fingerprint(lessons)
     baseline = assess(cases["validation"], generate_answer, {})
-    adapted = assess(cases["validation"], generate_answer, lessons) if lessons else []
+    recalled = assess(cases["validation"], generate_answer, prior) if prior else []
+    adapted = (recalled if prior and lesson_digest == fingerprint(prior)
+               else assess(cases["validation"], generate_answer, lessons) if lessons else [])
     baseline_score = score(baseline)
+    recalled_score = score(recalled) if prior else None
     adapted_score = score(adapted) if lessons else None
     decision = decide(baseline_score, adapted_score) if lessons else "no_development_failures"
-    return {"schema_version": 1, "status": decision, "advisory_only": True,
+    if prior and decision == "accepted_experimental" and new_counts:
+        if decide(recalled_score, adapted_score) != "accepted_experimental":
+            decision = "rejected_no_incremental_improvement"
+    if prior and not new_counts:
+        decision = {"accepted_experimental": "retained_experimental",
+                    "rejected_regression": "retention_regression",
+                    "rejected_no_improvement": "retention_not_demonstrated"}[decision]
+    return {"schema_version": 2, "status": decision, "advisory_only": True,
             "created_at": datetime.now(timezone.utc).isoformat(), "seed": seed,
             "policy": POLICY, "weights_changed": False, "runtime_changed": False,
             "exam_sha256": fingerprint(cases), "lesson_sha256": lesson_digest,
             "options": dict(OPTIONS), "development": {"metrics": score(development), "rows": development},
-            "lessons": lessons, "validation_baseline": {"metrics": baseline_score, "rows": baseline},
+            "lessons": lessons, "recovered_packet_ids": packet_ids,
+            "recovered_lesson_counts": {key: len(value) for key, value in prior.items()},
+            "new_lesson_counts": new_counts,
+            "validation_recalled": {"metrics": recalled_score, "rows": recalled},
+            "validation_baseline": {"metrics": baseline_score, "rows": baseline},
             "validation_adapted": {"metrics": adapted_score, "rows": adapted},
             "limitations": ["synthetic_exact_match_not_general_intelligence",
                             "family_labels_are_experimental_oracle_not_runtime_routing",
@@ -153,7 +271,10 @@ def diagnose(model, seed=None):
     if type(seed) is not int or not 0 <= seed < 2 ** 32:
         raise ValueError("Seed must be an unsigned 32-bit integer")
     candidate = LocalChatCandidate(model, load_teacher_config()["ollama"]["base_url"])
-    report = run_cycle(seed, lambda case, lessons: generate(candidate, case, lessons))
+    store = MemoryStore()
+    digest = candidate.row["digest"]
+    packets = store.vnext_learning_packets(digest)
+    report = run_cycle(seed, lambda case, lessons: generate(candidate, case, lessons), packets, digest)
     candidate.assert_unchanged()
     report["candidate"] = candidate.identity()
     path = ROOT / "reports" / "vnext-learning-latest.json"
@@ -167,7 +288,7 @@ def diagnose(model, seed=None):
                    "baseline": report["validation_baseline"]["metrics"],
                    "adapted": report["validation_adapted"]["metrics"]}
         packet_id = fingerprint(payload)
-        MemoryStore().stage_vnext_learning_packet(packet_id, candidate.row["digest"], payload)
+        store.stage_vnext_learning_packet(packet_id, digest, payload)
         report["staged_packet_id"] = packet_id
         save_json(path, report)
     return report
@@ -175,8 +296,8 @@ def diagnose(model, seed=None):
 
 def summarize(report):
     summary = {key: value for key, value in report.items() if key not in
-               {"development", "validation_baseline", "validation_adapted", "lessons"}}
-    for key in ("development", "validation_baseline", "validation_adapted"):
+               {"development", "validation_baseline", "validation_recalled", "validation_adapted", "lessons"}}
+    for key in ("development", "validation_baseline", "validation_recalled", "validation_adapted"):
         summary[key] = report[key]["metrics"]
     summary["lesson_counts"] = {key: len(value) for key, value in report["lessons"].items()}
     return summary

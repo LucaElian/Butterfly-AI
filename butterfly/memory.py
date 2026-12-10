@@ -77,6 +77,16 @@ class MemoryStore:
                 (packet_id, utcnow(), model_digest, encoded, "experimental"),
             )
 
+    def vnext_learning_packets(self, model_digest, limit=32):
+        """Read staged packets for exactly one model artifact."""
+        if type(limit) is not int or not 1 <= limit <= 128:
+            raise ValueError("Invalid packet limit")
+        with self.connect() as c:
+            return c.execute(
+                "SELECT packet_id,payload FROM vnext_learning_packets WHERE model_digest=? AND status='experimental' ORDER BY created_at DESC,packet_id LIMIT ?",
+                (model_digest, limit),
+            ).fetchall()
+
     def add_claim(self, claim, status, confidence, method="", sources=None, evidence=""):
         with self.connect() as c:
             c.execute(

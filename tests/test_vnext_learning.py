@@ -56,3 +56,57 @@ def test_staged_memory_is_idempotent_and_not_legacy_training(tmp_path):
     with store.connect() as conn:
         assert conn.execute("SELECT COUNT(*) FROM vnext_learning_packets").fetchone()[0] == 1
     assert store.approved_experiences() == []
+
+
+def _packet():
+    from butterfly.learning.independent_evaluation import fingerprint
+    from butterfly.learning.vnext_learning import POLICY
+    result = run_cycle(123, lambda case, examples: (case["expected"] if examples else "wrong", "stop"))
+    payload = {"candidate": {"digest": "digest"}, "exam_sha256": result["exam_sha256"],
+               "lesson_sha256": result["lesson_sha256"], "lessons": result["lessons"],
+               "policy": POLICY, "baseline": result["validation_baseline"]["metrics"],
+               "adapted": result["validation_adapted"]["metrics"]}
+    return fingerprint(payload), json.dumps(payload)
+
+
+def test_retention_uses_previous_packet_on_new_seed():
+    packet = _packet()
+    result = run_cycle(456, lambda case, examples: (case["expected"] if examples else "wrong", "stop"),
+                       [packet], "digest")
+    assert result["status"] == "retained_experimental"
+    assert result["recovered_packet_ids"] == [packet[0]]
+    assert result["new_lesson_counts"] == {}
+    assert result["validation_recalled"]["metrics"]["correct"] == 9
+    assert result["validation_baseline"]["metrics"]["correct"] == 0
+
+
+def test_reused_seed_does_not_recover_overlapping_examples():
+    from butterfly.learning.vnext_learning import recover_lessons
+    assert recover_lessons([_packet()], "digest", build_cases(123)) == ({}, [])
+
+
+def test_wrong_model_and_tampering_rejected():
+    from butterfly.learning.vnext_learning import recover_lessons
+    packet_id, raw = _packet()
+    assert recover_lessons([(packet_id, raw)], "other", build_cases(456)) == ({}, [])
+    assert recover_lessons([(packet_id, raw.replace("digest", "other"))], "digest", build_cases(456)) == ({}, [])
+
+
+def test_recovery_checks_actual_solution_even_with_valid_hash():
+    from butterfly.learning.vnext_learning import recover_lessons
+    from butterfly.learning.independent_evaluation import fingerprint
+    _, raw = _packet()
+    payload = json.loads(raw)
+    for examples in payload["lessons"].values():
+        for example in examples:
+            example["answer"] = "wrong"
+    payload["lesson_sha256"] = fingerprint(payload["lessons"])
+    assert recover_lessons([(fingerprint(payload), json.dumps(payload))], "digest", build_cases(456)) == ({}, [])
+
+
+def test_packet_lookup_is_model_scoped(tmp_path):
+    store = MemoryStore(tmp_path / "memory.db")
+    store.stage_vnext_learning_packet("a", "digest", {"x": 1})
+    store.stage_vnext_learning_packet("b", "other", {"x": 2})
+    assert len(store.vnext_learning_packets("digest")) == 1
+    assert store.vnext_learning_packets("missing") == []
