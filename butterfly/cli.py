@@ -449,6 +449,17 @@ def command_autonomy_plan(_args):
     print_plan(capability_snapshot(force_baseline=False))
 
 
+def command_vnext_transfer(args):
+    from .learning.vnext_transfer import diagnose, summarize
+
+    try:
+        report = diagnose(args.model, args.seed)
+    except (RuntimeError, OSError, ValueError) as exc:
+        print(f"vNext transfer blocked: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    print(json.dumps(summarize(report), indent=2, ensure_ascii=False))
+
+
 def command_vnext_learn(args):
     from .learning.vnext_learning import diagnose, summarize
 
@@ -743,6 +754,11 @@ def build_parser():
 
     sp = sub.add_parser("capabilities")
     sp.set_defaults(func=command_capabilities)
+
+    sp = sub.add_parser("vnext-transfer", help="Evaluate recovered lessons on new domains without task labels")
+    sp.add_argument("--model", required=True)
+    sp.add_argument("--seed", type=int, default=None)
+    sp.set_defaults(func=command_vnext_transfer)
 
     sp = sub.add_parser("vnext-learn", help="Run a bounded local in-context learning experiment")
     sp.add_argument("--model", required=True)
