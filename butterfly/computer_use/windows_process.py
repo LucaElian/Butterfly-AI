@@ -28,7 +28,9 @@ class OwnedWindowsProcess:
         self.job = self.process = None
         thread = None
         try:
-            self.job = win32job.CreateJobObject(None, None)
+            # pywin32's WCHAR* binding rejects None. Empty string creates a
+            # distinct unnamed job on Windows.
+            self.job = win32job.CreateJobObject(None, "")
             limits = win32job.QueryInformationJobObject(self.job, win32job.JobObjectExtendedLimitInformation)
             limits["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
             win32job.SetInformationJobObject(self.job, win32job.JobObjectExtendedLimitInformation, limits)
@@ -74,7 +76,7 @@ class OwnedWindowsProcess:
             return False
         try:
             handle = self.api.OpenProcess(
-                self.con.PROCESS_QUERY_INFORMATION | self.con.SYNCHRONIZE, False, pid)
+                self.con.PROCESS_QUERY_INFORMATION | self.event.SYNCHRONIZE, False, pid)
         except OSError:
             return False
         try:
