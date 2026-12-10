@@ -25,8 +25,8 @@ The existing evaluator and promotion gates remain unchanged.
 
 The report is saved locally in reports/independent-evaluation-latest.json.
 It contains synthetic benchmark questions and generated answers, not user
-memory. Only local loopback Ollama is supported. No external cloud provider
-is configured. The existing dialogue exam is not a sealed external test;
+memory. The default provider is local loopback Ollama. The explicit Groq option below
+uses a remote API for synthetic exam material only. The existing dialogue exam is not a sealed external test;
 calibration is a small smoke test, not a validation of judge accuracy.
 Next: independently curated held-out cases, human calibration, a second
 judge, disagreement analysis, and stronger isolation of exam custody.
@@ -54,3 +54,43 @@ These are public development checks, not a sealed validation set. Calibration
 failures are not retried for better scores. If the judge credits a blank answer
 during the actual exam, the report is incomplete. No scores are silently
 corrected or inverted. Revision 2 ratings must not be pooled with revision 1.
+
+
+## Optional remote Groq judge
+
+The local path and calibration remain unchanged. This is a separate advisory
+run using exactly the revision 2 rubric and calibration.
+
+Create a key at https://console.groq.com/keys and set GROQ_API_KEY in the
+current terminal environment. Do not paste the key into a chat, config, or
+Git commit. In Git Bash:
+
+```bash
+read -rsp "Groq API key: " GROQ_API_KEY; echo
+export GROQ_API_KEY
+python -m butterfly independent-evaluate --provider groq
+unset GROQ_API_KEY
+```
+
+Default remote model: openai/gpt-oss-120b. Optional explicit alternative:
+openai/gpt-oss-20b. Both support strict structured output according to Groq's
+documentation. The adapter still validates the returned JSON. The explicit
+provider flag authorizes transmission of synthetic exam prompts, synthetic
+history, expected behavior and generated answers to Groq. No memory retrieval,
+user conversations, local file contents, model weights or tools are included
+by this adapter. Generated model text can still contain memorized information;
+do not use the remote path for sensitive training data. Provider processing
+and retention are subject to its terms.
+
+The fixed HTTPS destination disallows redirects. Keys stay in environment
+variables; no credentials are persisted. Requests are paced and bounded to
+35 per run by default, including retries. No automatic provider/model fallback,
+no automatic billing configuration, no promotion. HTTP quota errors can stop
+the run; free-tier availability depends on account and model limits. A paid
+account may incur usage charges. Hosted model IDs are not pinned weight hashes;
+available provider fingerprints are checked and recorded separately. The
+teacher family separation is based on configured Qwen family and provider model
+ID, not proof of independent training data.
+
+Remote results are saved in reports/independent-evaluation-groq-latest.json
+without overwriting local results. Calibration failures remain failures.

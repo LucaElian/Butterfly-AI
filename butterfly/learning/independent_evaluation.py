@@ -283,7 +283,7 @@ def run_evaluation(judge: Judge, cases: list[dict], models: dict, generate) -> d
     return report
 
 
-def diagnose(preferred: str | None = None) -> dict:
+def diagnose(preferred: str | None = None, *, provider: str = "ollama") -> dict:
     from .teacher import load_teacher_config
     from ..brain_dialogue_benchmark import build_brain_dialogue_cases, _default_generator
     from ..registry import get_active_entry, get_lab_entry
@@ -292,8 +292,17 @@ def diagnose(preferred: str | None = None) -> dict:
     if not isinstance(cfg, dict) or cfg.get("schema_version") != 1:
         raise RuntimeError("Invalid independent evaluation configuration")
     teacher = load_teacher_config()
-    judge = OllamaJudge(teacher["ollama"]["base_url"], teacher["model"],
-                        preferred or cfg.get("judge_model"), float(cfg["timeout_seconds"]))
+    if provider == "ollama":
+        judge = OllamaJudge(teacher["ollama"]["base_url"], teacher["model"],
+                            preferred or cfg.get("judge_model"), float(cfg["timeout_seconds"]))
+    elif provider == "groq":
+        from .groq_judge import GroqJudge
+        remote = cfg["groq"]
+        judge = GroqJudge(preferred or remote["model"], teacher["model"],
+                          float(cfg["timeout_seconds"]), max_requests=int(remote["max_requests"]),
+                          min_interval=float(remote["min_interval_seconds"]))
+    else:
+        raise ValueError("Unknown independent evaluation provider")
     entries = {"active": get_active_entry(), "lab": get_lab_entry()}
     if not all(entries.values()):
         raise RuntimeError("Both ACTIVE and LAB are required for comparison")
@@ -312,7 +321,11 @@ def diagnose(preferred: str | None = None) -> dict:
     current = {"active": get_active_entry(), "lab": get_lab_entry()}
     if any(not current[slot] or current[slot]["version"] != entries[slot]["version"] for slot in entries):
         raise RuntimeError("Model slots changed during evaluation; retry when Autonomy is idle")
-    path = ROOT / "reports" / "independent-evaluation-latest.json"
+    if provider == "groq":
+        report["remote_runtime"] = judge.runtime_metadata()
+    filename = ("independent-evaluation-groq-latest.json" if provider == "groq"
+                else "independent-evaluation-latest.json")
+    path = ROOT / "reports" / filename
     save_json(path, report)
     report["saved_path"] = path.relative_to(ROOT).as_posix()
     return report

@@ -433,7 +433,7 @@ def command_independent_evaluate(args):
     from .learning.independent_evaluation import diagnose
 
     try:
-        report = diagnose(args.judge_model)
+        report = diagnose(args.judge_model, provider=args.provider)
     except (RuntimeError, OSError, ValueError) as exc:
         print(f"Independent evaluation blocked: {exc}", file=sys.stderr)
         raise SystemExit(1)
@@ -676,6 +676,8 @@ def build_parser():
 
     sp = sub.add_parser("independent-evaluate", help="Advisory independent judge comparison of ACTIVE and LAB")
     sp.add_argument("--judge-model", default=None)
+    sp.add_argument("--provider", choices=("ollama", "groq"), default="ollama",
+                    help="Groq explicitly sends synthetic exam prompts and answers to its cloud API")
     sp.set_defaults(func=command_independent_evaluate)
 
     sp = sub.add_parser("self-diagnose", help="Evaluate the learning seed and explain the next autonomous lesson")

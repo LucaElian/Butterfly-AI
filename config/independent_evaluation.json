@@ -1,5 +1,10 @@
 {
   "schema_version": 1,
   "judge_model": null,
-  "timeout_seconds": 120
+  "timeout_seconds": 120,
+  "groq": {
+    "model": "openai/gpt-oss-120b",
+    "max_requests": 35,
+    "min_interval_seconds": 8
+  }
 }
