@@ -429,6 +429,19 @@ def command_autonomy_plan(_args):
     print_plan(capability_snapshot(force_baseline=False))
 
 
+def command_vnext_probe(args):
+    from .learning.vnext_probe import probe, summarize
+
+    try:
+        report = probe(args.model, judge_with_groq=args.judge_with_groq)
+    except (RuntimeError, OSError, ValueError) as exc:
+        print(f"vNext probe blocked: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    print(json.dumps(summarize(report), indent=2, ensure_ascii=False))
+    if report["status"] not in {"generated", "complete"}:
+        raise SystemExit(1)
+
+
 def command_generation_diagnostic(_args):
     from .learning.generation_diagnostic import diagnose, summarize
 
@@ -684,6 +697,11 @@ def build_parser():
 
     sp = sub.add_parser("capabilities")
     sp.set_defaults(func=command_capabilities)
+
+    sp = sub.add_parser("vnext-probe", help="Test an installed pretrained model without changing registered brains")
+    sp.add_argument("--model", required=True)
+    sp.add_argument("--judge-with-groq", action="store_true", help="Send synthetic exam and answers to Groq for advisory evaluation")
+    sp.set_defaults(func=command_vnext_probe)
 
     sp = sub.add_parser("generation-diagnostic", help="Compare decoding and cross-question answer diversity")
     sp.set_defaults(func=command_generation_diagnostic)
