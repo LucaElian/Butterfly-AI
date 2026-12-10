@@ -35,3 +35,10 @@ judge, disagreement analysis, and stronger isolation of exam custody.
 python -m pytest tests/test_independent_evaluation.py -q
 python -m butterfly audit-hardcodes
 ```
+
+The Ollama adapter requests a strict JSON Schema in the generate API's format
+field and separately validates each score and explanation. Malformed output
+gets one retry; valid low scores are never retried. A calibration protocol
+failure or incomplete exam is reported explicitly and cannot count as a
+completed evaluation. A saved report may include partial results; consult
+its status before interpreting scores.

@@ -4,7 +4,6 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
-import re
 from typing import Protocol
 from urllib.parse import urlsplit
 
@@ -50,6 +49,26 @@ def fingerprint(value) -> str:
                                      separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
+def rating_schema() -> dict:
+    return {
+        "type": "object",
+        "properties": {
+            name: {
+                "type": "object",
+                "properties": {
+                    "score": {"type": "integer", "minimum": 0, "maximum": 4},
+                    "reason": {"type": "string", "minLength": 1, "maxLength": 1200},
+                },
+                "required": ["score", "reason"],
+                "additionalProperties": False,
+            }
+            for name in DIMENSIONS
+        },
+        "required": list(DIMENSIONS),
+        "additionalProperties": False,
+    }
+
+
 def validate_rating(value) -> dict:
     if not isinstance(value, dict) or set(value) != set(DIMENSIONS):
         raise ValueError("Judge returned an invalid set of dimensions")
@@ -68,8 +87,12 @@ def validate_rating(value) -> dict:
 def calibrate(judge: Judge) -> dict:
     results = []
     for label, question, answer, bounds in CALIBRATION:
-        rating = validate_rating(judge.evaluate({"question": question, "history": [],
-                                                  "answer": answer}))
+        try:
+            rating = validate_rating(judge.evaluate({"question": question, "history": [],
+                                                      "answer": answer}))
+        except (ValueError, RuntimeError) as exc:
+            results.append({"case": label, "passed": False, "error": str(exc)})
+            break
         passed = all(lo <= rating[name]["score"] <= hi
                      for name, (lo, hi) in bounds.items())
         results.append({"case": label, "passed": passed, "rating": rating})
@@ -160,20 +183,36 @@ class OllamaJudge:
             raise RuntimeError("Judge or teacher changed during evaluation")
 
     def evaluate(self, data):
-        payload = self._request("/api/generate", {
-            "model": self.row["name"], "system": RUBRIC,
-            "prompt": json.dumps(data, ensure_ascii=False), "stream": False,
-            "format": "json", "options": {"temperature": 0, "seed": 42, "num_predict": 1000},
-        })
-        if payload.get("done") is not True:
-            raise RuntimeError("Incomplete judge generation")
-        return validate_rating(json.loads(payload.get("response") or ""))
+        schema = rating_schema()
+        # Constrain generation at the API level, then independently validate it.
+        # Retry malformed outputs only; never retry a low score into a higher one.
+        errors = []
+        for attempt in range(2):
+            system = RUBRIC + "\nExact output schema:\n" + json.dumps(schema, ensure_ascii=False)
+            if attempt:
+                system += "\nPrevious output was malformed. Return the exact required structure."
+            payload = self._request("/api/generate", {
+                "model": self.row["name"], "system": system,
+                "prompt": json.dumps(data, ensure_ascii=False), "stream": False,
+                "format": schema,
+                "options": {"temperature": 0, "seed": 42, "num_predict": 1000 if not attempt else 1600},
+            })
+            try:
+                if payload.get("done") is not True or payload.get("done_reason") == "length":
+                    raise ValueError("Incomplete judge generation")
+                raw = payload.get("response")
+                if not isinstance(raw, str):
+                    raise ValueError("Missing judge response text")
+                return validate_rating(json.loads(raw))
+            except ValueError as exc:
+                errors.append(str(exc))
+        raise RuntimeError("Judge output failed schema validation after 2 attempts: " + "; ".join(errors))
 
 
 def run_evaluation(judge: Judge, cases: list[dict], models: dict, generate) -> dict:
     report = {"schema_version": 1, "status": "calibration_failed", "advisory_only": True,
               "created_at": datetime.now(timezone.utc).isoformat(),
-              "judge": judge.identity(), "rubric_sha256": fingerprint([RUBRIC, DIMENSIONS, CALIBRATION]),
+              "judge": judge.identity(), "rubric_sha256": fingerprint([RUBRIC, DIMENSIONS, CALIBRATION, rating_schema()]),
               "exam_sha256": fingerprint(cases), "exam_kind": "existing_dialogue_diagnostic_not_sealed",
               "calibration": calibrate(judge), "models": models, "results": {}}
     if not report["calibration"]["passed"]:
@@ -184,7 +223,13 @@ def run_evaluation(judge: Judge, cases: list[dict], models: dict, generate) -> d
             answer = generate(slot, case)
             data = {"question": case["current_user_turn"], "history": case["history"],
                     "expected_behavior": case["expected_behavior"], "answer": answer}
-            rating = validate_rating(judge.evaluate(data))
+            try:
+                rating = validate_rating(judge.evaluate(data))
+            except (ValueError, RuntimeError) as exc:
+                report["status"] = "evaluation_incomplete"
+                report["failure"] = {"slot": slot, "case_id": case["case_id"], "error": str(exc)}
+                report["partial_rows"] = rows
+                return report
             rows.append({"case_id": case["case_id"], "question": data["question"],
                          "answer": answer, "rating": rating})
         averages = {name: sum(row["rating"][name]["score"] for row in rows) / (4 * len(rows))
