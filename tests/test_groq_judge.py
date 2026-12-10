@@ -2,7 +2,7 @@ import json
 import pytest
 
 from butterfly.learning.groq_judge import GroqJudge, ENDPOINT
-from butterfly.learning.independent_evaluation import DIMENSIONS
+from butterfly.learning.independent_evaluation import DIMENSIONS, attach_remote_runtime
 
 
 def rating(score=0):
@@ -88,9 +88,42 @@ def test_missing_key(monkeypatch):
         GroqJudge("openai/gpt-oss-120b", "qwen2.5:3b", 10, max_requests=1)
 
 
-def test_provider_fingerprint_change(monkeypatch):
+def test_provider_fingerprint_change_is_recorded(monkeypatch):
     session = Session(Response(fp="a"), Response(fp="b"))
     j = judge(monkeypatch, session)
     j.evaluate({"answer": ""})
-    with pytest.raises(RuntimeError, match="fingerprint"):
-        j.evaluate({"answer": ""})
+    assert j.rating_metadata()["provider_fingerprint"] == "a"
+    j.evaluate({"answer": ""})
+    assert j.rating_metadata()["provider_fingerprint"] == "b"
+    j.assert_unchanged()
+    runtime = j.runtime_metadata()
+    assert runtime["provider_fingerprints"] == ["a", "b"]
+    assert runtime["backend_consistency"] == "mixed_backend"
+    assert not runtime["weights_pinned"]
+
+
+def test_missing_provider_fingerprint(monkeypatch):
+    j = judge(monkeypatch, Session(Response(fp=None)))
+    j.evaluate({"answer": ""})
+    assert j.rating_metadata()["provider_fingerprint"] is None
+    assert j.runtime_metadata()["backend_consistency"] == "unknown_backend"
+
+
+@pytest.mark.parametrize("status,expected", [
+    ("complete", "complete_with_provider_variation"),
+    ("calibration_failed", "calibration_failed"),
+    ("evaluation_incomplete", "evaluation_incomplete"),
+])
+def test_mixed_backend_never_upgrades_report_status(status, expected):
+    report = {"status": status, "advisory_only": True}
+    attach_remote_runtime(report, {"backend_consistency": "mixed_backend"})
+    assert report["status"] == expected
+    assert report["reproducibility_warning"]
+    assert report["advisory_only"]
+
+
+def test_single_backend_does_not_change_report():
+    report = {"status": "complete"}
+    attach_remote_runtime(report, {"backend_consistency": "single_reported_backend"})
+    assert report["status"] == "complete"
+    assert "reproducibility_warning" not in report

@@ -122,6 +122,11 @@ def validate_rating(value) -> dict:
     return value
 
 
+def _rating_metadata(judge: Judge) -> dict:
+    metadata = getattr(judge, "rating_metadata", None)
+    return {"judge_execution": metadata()} if callable(metadata) else {}
+
+
 def calibrate(judge: Judge) -> dict:
     results = []
     for label, question, answer, bounds in CALIBRATION:
@@ -136,7 +141,7 @@ def calibrate(judge: Judge) -> dict:
         failed_dimensions = [name for name, (lo, hi) in bounds.items()
                              if not lo <= rating[name]["score"] <= hi]
         results.append({"case": label, "passed": passed, "rating": rating,
-                        "failed_dimensions": failed_dimensions})
+                        "failed_dimensions": failed_dimensions, **_rating_metadata(judge)})
     return {"passed": all(row["passed"] for row in results), "cases": results}
 
 
@@ -274,13 +279,26 @@ def run_evaluation(judge: Judge, cases: list[dict], models: dict, generate) -> d
                 report["partial_rows"] = rows
                 return report
             rows.append({"case_id": case["case_id"], "question": data["question"],
-                         "answer": answer, "rating": rating})
+                         "answer": answer, "rating": rating, **_rating_metadata(judge)})
         averages = {name: sum(row["rating"][name]["score"] for row in rows) / (4 * len(rows))
                     for name in DIMENSIONS}
         report["results"][slot] = {"model_version": model["model_version"], "cases": len(rows),
                                    "dimension_scores": averages, "rows": rows}
     report["status"] = "complete"
     return report
+
+
+def attach_remote_runtime(report: dict, runtime: dict) -> None:
+    """Keep completed observations, but distinguish uncertain judge identity."""
+    report["remote_runtime"] = runtime
+    consistency = runtime["backend_consistency"]
+    if consistency != "single_reported_backend":
+        report["reproducibility_warning"] = (
+            "Hosted backend fingerprints varied or were missing. Calibration and "
+            "exam ratings are exploratory, not evidence of one calibrated backend."
+        )
+        if report["status"] == "complete":
+            report["status"] = "complete_with_provider_variation"
 
 
 def diagnose(preferred: str | None = None, *, provider: str = "ollama") -> dict:
@@ -322,7 +340,7 @@ def diagnose(preferred: str | None = None, *, provider: str = "ollama") -> dict:
     if any(not current[slot] or current[slot]["version"] != entries[slot]["version"] for slot in entries):
         raise RuntimeError("Model slots changed during evaluation; retry when Autonomy is idle")
     if provider == "groq":
-        report["remote_runtime"] = judge.runtime_metadata()
+        attach_remote_runtime(report, judge.runtime_metadata())
     filename = ("independent-evaluation-groq-latest.json" if provider == "groq"
                 else "independent-evaluation-latest.json")
     path = ROOT / "reports" / filename

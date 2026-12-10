@@ -88,7 +88,15 @@ variables; no credentials are persisted. Requests are paced and bounded to
 no automatic billing configuration, no promotion. HTTP quota errors can stop
 the run; free-tier availability depends on account and model limits. A paid
 account may incur usage charges. Hosted model IDs are not pinned weight hashes;
-available provider fingerprints are checked and recorded separately. The
+available provider fingerprints are recorded per accepted rating and in the
+run summary. A changed fingerprint represents a backend configuration
+variation, not necessarily a changed model. The returned model ID must still
+match on every response. Missing or multiple fingerprints mark results as
+exploratory; a fully completed run with such variation uses status
+complete_with_provider_variation (nonzero CLI exit, report preserved).
+Calibration failures and incomplete exams retain their failure status.
+Neither a single fingerprint nor a successful calibration proves pinned
+weights or reproducibility. The
 teacher family separation is based on configured Qwen family and provider model
 ID, not proof of independent training data.
 

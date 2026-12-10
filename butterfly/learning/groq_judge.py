@@ -36,6 +36,8 @@ class GroqJudge:
         self.requests_sent = 0
         self.last_request = None
         self.fingerprints = set()
+        self.missing_fingerprints = 0
+        self.last_rating_metadata = None
         self.session = session if session is not None else requests.Session()
         self.session.trust_env = False
         self.session.headers.update({"Authorization": "Bearer " + key,
@@ -48,18 +50,31 @@ class GroqJudge:
                 "max_requests": self.max_requests, "min_interval_seconds": self.min_interval}
 
     def assert_unchanged(self):
-        # Hosted weights cannot be pinned; detect differing provider fingerprints when supplied.
-        if len(self.fingerprints) > 1:
-            raise RuntimeError("Remote provider fingerprint changed during evaluation")
+        # Every response is checked against the requested model ID in evaluate().
+        # A hosted backend fingerprint is not a weight hash. Record variation
+        # instead of aborting or claiming a pinned, reproducible judge.
+        return None
 
     def runtime_metadata(self):
+        if len(self.fingerprints) > 1:
+            consistency = "mixed_backend"
+        elif self.missing_fingerprints or not self.fingerprints:
+            consistency = "unknown_backend"
+        else:
+            consistency = "single_reported_backend"
         return {"requests_sent": self.requests_sent,
                 "provider_fingerprints": sorted(self.fingerprints),
+                "missing_fingerprint_responses": self.missing_fingerprints,
+                "backend_consistency": consistency,
                 "weights_pinned": False}
+
+    def rating_metadata(self):
+        return dict(self.last_rating_metadata or {})
 
     def evaluate(self, data):
         import requests
 
+        self.last_rating_metadata = None
         schema = rating_schema()
         envelope = judge_payload(data)
         # The existing exam is synthetic. Reject oversized payloads rather than
@@ -110,14 +125,19 @@ class GroqJudge:
                 fingerprint = payload.get("system_fingerprint")
                 if isinstance(fingerprint, str) and fingerprint:
                     self.fingerprints.add(fingerprint)
-                self.assert_unchanged()
+                else:
+                    fingerprint = None
+                    self.missing_fingerprints += 1
                 choice = payload["choices"][0]
                 if choice["finish_reason"] != "stop":
                     raise ValueError("Groq response incomplete")
                 content = choice["message"]["content"]
                 if not isinstance(content, str):
                     raise ValueError("Groq did not return text")
-                return validate_rating(json.loads(content))
+                rating = validate_rating(json.loads(content))
+                self.last_rating_metadata = {"provider_fingerprint": fingerprint,
+                                             "request_number": self.requests_sent}
+                return rating
             except (KeyError, IndexError, TypeError, AttributeError, ValueError):
                 if attempt:
                     raise RuntimeError("Groq returned invalid structured output after two attempts") from None
