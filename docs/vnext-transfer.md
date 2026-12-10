@@ -47,3 +47,24 @@ reports/vnext-transfer-embedding-latest.json and uses at most 30 local chat
 generations plus two bounded embedding batches. It does not download a model
 automatically. Use a separate seed to compare with the earlier experiment;
 do not infer controlled comparative accuracy across different seeds.
+
+## Verifier-first retry (objective tasks only)
+
+```bash
+python -m butterfly vnext-transfer --model llama3.1:8b --embedding-model bge-m3 --verified-retry
+```
+
+Preserve any passing initial answer. Only after a failure, compare a normal
+retry with a memory-assisted retry (when the calibrated selector supplies
+examples), using identical coarse feedback from the independent exact
+checker. Distinguish capitalization/trailing period errors from other
+content failures and truncation without relaxing the original score.
+An unverified answer is never marked accepted. The guarded final count is
+a capability of the model plus an objective verifier, not a new measure of
+unassisted model intelligence. The verifier uses the synthetic expected
+answers, which ordinary conversations do not provide. Selection thresholds
+and test templates are unchanged; no answer key is included in the model
+prompt. No staging, weight training or production routing changes. At
+most 45 chat generations plus two embedding batches when using the encoder.
+Output is saved to reports/vnext-verified-retry-latest.json; prior reports
+are preserved.

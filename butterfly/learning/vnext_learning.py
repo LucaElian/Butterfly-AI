@@ -60,7 +60,7 @@ def make_lesson(case):
             "verification": "deterministic_synthetic_exact_match"}
 
 
-def generate(candidate, case, lessons):
+def generate(candidate, case, lessons, feedback=None):
     messages = [{"role": "system", "content": SYSTEM}]
     if lessons:
         examples = json.dumps(lessons, ensure_ascii=False)
@@ -69,6 +69,8 @@ def generate(candidate, case, lessons):
             "Aprendé el patrón de resolución, no copies nombres ni respuestas: " + examples)
     for user, assistant in case["history"]:
         messages.extend([{"role": "user", "content": user}, {"role": "assistant", "content": assistant}])
+    if feedback:
+        messages[0]["content"] += " Una comprobación independiente de tu intento anterior indicó: " + feedback
     messages.append({"role": "user", "content": case["prompt"]})
     result = candidate._request("/api/chat", {"model": candidate.model, "messages": messages,
                                                "stream": False, "keep_alive": "2m",

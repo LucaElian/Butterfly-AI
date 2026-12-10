@@ -152,7 +152,7 @@ def run_transfer(cases, pool, choose, answer):
             "cases_with_retrieval": sum(bool(row["selected_ids"]) for row in rows), "rows": rows}
 
 
-def diagnose(model, seed=None, embedding_model=None):
+def diagnose(model, seed=None, embedding_model=None, verified_retry=False):
     from ..memory import MemoryStore
     from .teacher import load_teacher_config
 
@@ -170,8 +170,13 @@ def diagnose(model, seed=None, embedding_model=None):
         from .embedding_retrieval import prepare
         choose, retrieval_metadata = prepare(embedding_model, load_teacher_config()["ollama"]["base_url"],
                                              pool, cases)
-    result = run_transfer(cases, pool, choose,
-                          lambda case, examples: generate(candidate, case, examples))
+    if verified_retry:
+        from .verified_retry import run_verified_retry
+        result = run_verified_retry(cases, pool, choose,
+                                    lambda case, examples, feedback: generate(candidate, case, examples, feedback))
+    else:
+        result = run_transfer(cases, pool, choose,
+                              lambda case, examples: generate(candidate, case, examples))
     candidate.assert_unchanged()
     report = {"schema_version": 1, "advisory_only": True, "runtime_changed": False,
               "weights_changed": False, "created_at": datetime.now(timezone.utc).isoformat(),
@@ -181,6 +186,8 @@ def diagnose(model, seed=None, embedding_model=None):
               "retrieval_method": "calibrated_embeddings" if embedding_model else "generative_selector",
               "embedding_retrieval": retrieval_metadata, **result}
     filename = "vnext-transfer-embedding-latest.json" if embedding_model else "vnext-transfer-latest.json"
+    if verified_retry:
+        filename = "vnext-verified-retry-latest.json"
     path = ROOT / "reports" / filename
     report["saved_path"] = path.relative_to(ROOT).as_posix()
     save_json(path, report)
@@ -188,6 +195,7 @@ def diagnose(model, seed=None, embedding_model=None):
 
 
 def summarize(report):
+    field = "guarded_final" if "guarded_final" in report else "retrieval"
     return {**{key: value for key, value in report.items() if key != "rows"},
-            "errors": [row for row in report["rows"] if not row["retrieval"]["correct"]
+            "errors": [row for row in report["rows"] if not row[field]["correct"]
                        or row["selector_error"] or (row["group"] == "unrelated_control" and row["selected_ids"])]}
