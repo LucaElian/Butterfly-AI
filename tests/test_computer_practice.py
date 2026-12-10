@@ -38,3 +38,59 @@ def test_failed_verification_stops():
                              lambda *args: {"verified": False, "count_after": 0}, 3)
     assert result["status"] == "transition_not_verified"
     assert len(result["steps"]) == 1
+
+
+import pytest
+from butterfly.computer_use.practice import validate_fixture_state, PREFIX
+
+
+class FakeGui:
+    def IsWindow(self, hwnd):
+        return hwnd == 42
+    def GetClassName(self, hwnd):
+        return (PREFIX + "_token").upper()
+    def GetWindowText(self, hwnd):
+        return PREFIX + "_token"
+
+
+class FakeProcess:
+    def GetWindowThreadProcessId(self, hwnd):
+        return 1, 7
+
+
+def valid_state():
+    return {"token": "token", "pid": 7, "hwnd": 42, "activated": False, "count": 0}
+
+
+def test_fixture_accepts_win32_case_insensitive_class_only():
+    state = valid_state()
+    assert validate_fixture_state(state, "token", 7, 42, FakeGui(), FakeProcess()) == state
+
+
+@pytest.mark.parametrize("field,value,reason", [
+    ("token", "other", "token_mismatch"),
+    ("pid", 8, "state_pid_mismatch"),
+    ("hwnd", 43, "state_hwnd_mismatch"),
+    ("activated", True, "activation_detected"),
+    ("activated", None, "activation_detected"),
+    ("count", 6, "invalid_counter"),
+])
+def test_fixture_identity_fail_closed(field, value, reason):
+    state = valid_state()
+    state[field] = value
+    with pytest.raises(RuntimeError, match=reason):
+        validate_fixture_state(state, "token", 7, 42, FakeGui(), FakeProcess())
+
+
+def test_fixture_title_is_still_exact():
+    gui = FakeGui()
+    gui.GetWindowText = lambda hwnd: (PREFIX + "_token").upper()
+    with pytest.raises(RuntimeError, match="title_mismatch"):
+        validate_fixture_state(valid_state(), "token", 7, 42, gui, FakeProcess())
+
+
+def test_fixture_window_pid_mismatch_rejected():
+    process = FakeProcess()
+    process.GetWindowThreadProcessId = lambda hwnd: (1, 8)
+    with pytest.raises(RuntimeError, match="window_pid_mismatch"):
+        validate_fixture_state(valid_state(), "token", 7, 42, FakeGui(), process)

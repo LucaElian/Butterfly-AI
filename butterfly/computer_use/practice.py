@@ -63,11 +63,40 @@ def fixture(path, token):
         handles[control_id] = g.CreateWindowEx(0, "Button", title,
             c.WS_CHILD | c.WS_VISIBLE | c.BS_PUSHBUTTON,
             20, 50 + 45 * index, 280, 35, hwnd, control_id, inst, None)
-    g.ShowWindow(hwnd, c.SW_SHOWNOACTIVATE)
+    # Avoid first ShowWindow startup-info semantics. Explicitly show without
+    # activating or changing Z order.
+    g.SetWindowPos(hwnd, 0, 0, 0, 0, 0,
+                   c.SWP_NOMOVE | c.SWP_NOSIZE | c.SWP_NOZORDER |
+                   c.SWP_NOACTIVATE | c.SWP_SHOWWINDOW)
     g.UpdateWindow(hwnd)
     state["hwnd"] = hwnd
     write_state(path, state)
     g.PumpMessages()
+
+
+def validate_fixture_state(fresh, token, pid, hwnd, gui, process):
+    """Fail closed and identify the failing invariant without exposing other windows."""
+    if fresh.get("token") != token:
+        raise RuntimeError("Fixture validation: token_mismatch")
+    if fresh.get("pid") != pid:
+        raise RuntimeError("Fixture validation: state_pid_mismatch")
+    if fresh.get("hwnd") != hwnd or not hwnd:
+        raise RuntimeError("Fixture validation: state_hwnd_mismatch")
+    if fresh.get("activated") is not False:
+        raise RuntimeError("Fixture validation: activation_detected")
+    if not gui.IsWindow(hwnd):
+        raise RuntimeError("Fixture validation: window_missing")
+    if process.GetWindowThreadProcessId(hwnd)[1] != pid:
+        raise RuntimeError("Fixture validation: window_pid_mismatch")
+    name = PREFIX + "_" + token
+    # Win32 window class names are case-insensitive; title remains exact.
+    if gui.GetClassName(hwnd).casefold() != name.casefold():
+        raise RuntimeError("Fixture validation: class_mismatch")
+    if gui.GetWindowText(hwnd) != name:
+        raise RuntimeError("Fixture validation: title_mismatch")
+    if type(fresh.get("count")) is not int or not 0 <= fresh["count"] <= 5:
+        raise RuntimeError("Fixture validation: invalid_counter")
+    return fresh
 
 
 def inspect_or_invoke(path, token, pid, selected=None, expected_count=None, target=None):
@@ -77,16 +106,8 @@ def inspect_or_invoke(path, token, pid, selected=None, expected_count=None, targ
 
     state = read_state(path)
     hwnd = int(state["hwnd"])
-    name = PREFIX + "_" + token
-
     def validate():
-        fresh = read_state(path)
-        if (fresh["token"] != token or fresh["pid"] != pid or fresh["hwnd"] != hwnd
-                or fresh["activated"] or not g.IsWindow(hwnd)
-                or g.GetClassName(hwnd) != name or g.GetWindowText(hwnd) != name
-                or p.GetWindowThreadProcessId(hwnd)[1] != pid):
-            raise RuntimeError("Invalid or activated practice fixture")
-        return fresh
+        return validate_fixture_state(read_state(path), token, pid, hwnd, g, p)
 
     state = validate()
     foreground = g.GetForegroundWindow()
@@ -130,6 +151,15 @@ def inspect_or_invoke(path, token, pid, selected=None, expected_count=None, targ
             raise RuntimeError("Action outside allowed state transition")
         if validate()["count"] != expected_count or g.GetForegroundWindow() != foreground:
             raise RuntimeError("State or foreground changed before invocation")
+        control = controls[selected]
+        handle = int(control.element_info.handle or 0)
+        if (not handle or not g.IsWindow(handle) or not g.IsChild(hwnd, handle)
+                or p.GetWindowThreadProcessId(handle)[1] != pid
+                or g.GetClassName(handle).casefold() != "button"
+                or g.GetDlgCtrlID(handle) != selected
+                or control.element_info.name != BUTTONS[selected][0]
+                or not control.is_enabled() or not control.is_visible()):
+            raise RuntimeError("Fixture validation: selected_control_changed")
         controls[selected].iface_invoke.Invoke()
         deadline = time.monotonic() + 3
         after = validate()
@@ -195,7 +225,8 @@ def run(model):
         path = Path(folder) / "state.json"
         cmd = [sys.executable, "-m", "butterfly.computer_use.practice"]
         proc = subprocess.Popen([*cmd, "_fixture", str(path), token],
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                creationflags=subprocess.CREATE_NO_WINDOW)
         try:
             deadline = time.monotonic() + 10
             while not path.exists():
@@ -205,6 +236,7 @@ def run(model):
             def child(*args):
                 result = subprocess.run([*cmd, "_inspect", str(path), token, str(proc.pid), *map(str, args)],
                                         capture_output=True, encoding="utf-8", timeout=15,
+                                        creationflags=subprocess.CREATE_NO_WINDOW,
                                         env={**os.environ, "PYTHONIOENCODING": "utf-8"})
                 if result.returncode:
                     raise RuntimeError("Practice UI operation failed: " + (result.stderr or result.stdout)[-1000:])

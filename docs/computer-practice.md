@@ -25,3 +25,16 @@ exercise only the bounded loop, not the real UIA implementation.
 ```bash
 python -m pytest tests/test_computer_practice.py -q
 ```
+
+## Activation and identity diagnostics
+
+The fixture is shown with SetWindowPos and SWP_NOACTIVATE rather than
+the first ShowWindow call, whose behavior can depend on startup settings.
+Fixture and UIA subprocesses do not create a console window. Identity
+validation reports individual invariant failures (token, process, HWND,
+class, title, activation, or counter). Window class comparison is
+case-insensitive; the title and ownership remain exact. Before Invoke,
+the selected control's ownership, class, ID, name and availability are
+checked again. Any activation remains a hard stop. No input fallback.
+These changes address plausible startup causes, but the actual cause of
+a prior generic identity error cannot be determined retrospectively.
