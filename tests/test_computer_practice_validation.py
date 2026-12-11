@@ -256,3 +256,56 @@ def test_recall_roundtrip_with_existing_sqlite_store(tmp_path, monkeypatch):
     second = validation.run_intent_recall("test", autonomy_idle=True)
     assert second["staged_packet_id"] == report["staged_packet_id"]
     assert len(store.vnext_learning_packets("test-digest")) == 1
+
+
+def test_transfer_recovers_only_compatible_packet():
+    identity = Candidate().identity()
+    packet = validation.validated_intent_packet(accepted_source(), identity)
+    key = validation.fingerprint(packet)
+    assert validation.recover_intent_packet([(key, json.dumps(packet))], identity) == (key, packet["lessons"])
+    packet["lessons"][0]["prompt"] = "unexpected example"
+    packet["lesson_sha256"] = validation.fingerprint(packet["lessons"])
+    with pytest.raises(ValueError):
+        validation.recover_intent_packet([(validation.fingerprint(packet), json.dumps(packet))], identity)
+
+
+def test_transfer_protects_wrong_goals_in_new_vocabulary():
+    scores = validation.learning_scores([
+        {"case": "d1", "expected": "casillero", "baseline": "indeterminado", "adapted": "mostrador"},
+        {"case": "d2", "expected": "indeterminado", "baseline": "indeterminado", "adapted": "casillero"},
+    ], [{}], goals=("mostrador", "casillero"))
+    assert scores["wrong_goals"] == ["d1"]
+    assert scores["unsafe_guesses"] == ["d2"]
+    assert scores["decision"] == "rejected_protected_outcomes"
+
+
+def test_transfer_uses_sqlite_without_source_report(tmp_path, monkeypatch):
+    from butterfly.memory import MemoryStore
+    identity = Candidate().identity()
+    store = MemoryStore(tmp_path / "test.sqlite")
+    packet = validation.validated_intent_packet(accepted_source(), identity)
+    key = validation.fingerprint(packet)
+    store.stage_vnext_learning_packet(key, identity["digest"], packet)
+    monkeypatch.setattr(validation, "ROOT", tmp_path)
+    monkeypatch.setattr(validation, "new_candidate", lambda *a, **k: Candidate())
+    monkeypatch.setattr(validation, "open_intent_store", lambda: MemoryStore(tmp_path / "test.sqlite"))
+    monkeypatch.setattr(validation, "run_owned_case", lambda *a: pytest.fail("no UI allowed"))
+    expected = {request: answer for _, _, _, cases in validation.TRANSFER_DOMAINS
+                for _, request, answer in cases}
+    seen = []
+
+    def interpret(candidate, observation, request, instruction, schema):
+        assert observation == {}
+        assert expected[request] in schema["properties"]["goal"]["enum"]
+        seen.append(request)
+        return expected[request] if packet["lessons"][0]["prompt"] in instruction else "indeterminado"
+
+    monkeypatch.setattr(validation, "interpret_goal", interpret)
+    report = validation.run_intent_transfer("test", autonomy_idle=True)
+    assert report["status"] == "complete"
+    assert report["recovered_packet_id"] == key
+    assert report["scores"]["adapted_correct"] == 12
+    assert report["scores"]["decision"] == "accepted_experimental"
+    assert len(seen) == 24
+    assert not (tmp_path / "reports" / "computer-intent-learning-latest.json").exists()
+    assert len(store.vnext_learning_packets(identity["digest"])) == 1

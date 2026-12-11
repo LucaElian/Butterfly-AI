@@ -700,3 +700,27 @@ A rejected or interrupted recall leaves the source experimental
 packet staged for inspection, not deployed or automatically recalled
 by ordinary chat or Autonomy. No upload or new dependency. Local file:
 reports/computer-intent-recall-latest.json.
+
+
+### Independent recall and cross-domain transfer
+
+Gemma's local recall run 3a33102de4ea485f9c70ae7baa6546c9 retrieved the
+same staged packet, with 6/12 baseline and 12/12 adapted, zero
+protected failures, in 48.335 seconds. This demonstrates recovery
+within a run, not transfer to a different vocabulary.
+
+```bash
+python -m butterfly computer-validate --model gemma3:4b --autonomy-idle --intent-transfer
+```
+
+A separate invocation retrieves the newest compatible packet from the
+existing experimental SQLite table, with no dependency on prior reports
+and no restaging. It checks identity, fingerprints, known synthetic
+example contents and stored aggregate acceptance fields (not authenticated
+evidence). It compares unchanged examples against no examples on six
+delivery and six document-export requests, with disjoint goal vocabularies
+from the workshop. These are public exploratory cases, not a sealed
+exam. No UI dispatch, training, report upload, or production adoption.
+24 local generations; per-domain and aggregate scores, including wrong
+explicit goals and invented goals. A completed comparison can reject
+transfer. The local report is reports/computer-intent-transfer-latest.json.

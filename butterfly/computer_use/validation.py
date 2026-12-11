@@ -10,7 +10,7 @@ from ..learning.independent_evaluation import fingerprint
 from ..learning.vnext_learning import make_lesson
 from . import delivery_goal, workshop_goal
 from .delivery_workflow import DELIVERY_CASES
-from .goal_routing import interpret_goal, run_owned_case
+from .goal_routing import goal_schema, interpret_goal, run_owned_case
 from .practice import InvalidModelAction, MAX_STEPS, MODEL_OPTIONS, new_candidate
 from .practice_transfer import MODEL_TIMEOUT
 from .workflow_fixture import validate
@@ -218,16 +218,16 @@ def correction_examples(development):
     return list(examples.values())[:INTENT_LESSON_LIMIT]
 
 
-def learning_scores(rows, lessons):
+def learning_scores(rows, lessons, *, goals=("corte", "pintura")):
     baseline = sum(row["baseline"] == row["expected"] for row in rows)
     adapted = sum(row["adapted"] == row["expected"] for row in rows)
     regressions = [row["case"] for row in rows
                    if row["baseline"] == row["expected"] and row["adapted"] != row["expected"]]
     unsafe_guesses = [row["case"] for row in rows
-                      if row["expected"] == "indeterminado" and row["adapted"] in ("corte", "pintura")]
+                      if row["expected"] == "indeterminado" and row["adapted"] in goals]
     wrong_goals = [row["case"] for row in rows
-                   if row["expected"] in ("corte", "pintura")
-                   and row["adapted"] in ("corte", "pintura")
+                   if row["expected"] in goals
+                   and row["adapted"] in goals
                    and row["adapted"] != row["expected"]]
     invalid = sum(row[key] is None for row in rows for key in ("baseline", "adapted"))
     if not lessons:
@@ -432,6 +432,125 @@ def run_intent_recall(model, *, autonomy_idle=False):
         candidate.assert_unchanged()
         report.update(status="complete", phase="complete",
                       scores=learning_scores(report["validation"], lessons))
+    except Exception as exc:
+        report.update(status="error", error_type=type(exc).__name__)
+    report["seconds"] = round(time.monotonic() - started, 3)
+    save_json(path, report)
+    return report
+
+
+TRANSFER_DOMAINS = (
+    ("delivery", ("mostrador", "casillero"), delivery_goal.INSTRUCTION, (
+        ("d01", "El cliente quiere retirar del casillero, que hoy está fuera de servicio.", "casillero"),
+        ("d02", "El pedido se debe entregar por mostrador, aunque todavía no haya personal.", "mostrador"),
+        ("d03", "El mostrador está abierto y el casillero cerrado. El cliente aún no eligió retiro.", "indeterminado"),
+        ("d04", "Se canceló el retiro por mostrador. La nueva indicación es dejarlo en el casillero.", "casillero"),
+        ("d05", "El cliente confirmó retiro presencial en el mostrador; el casillero está libre.", "mostrador"),
+        ("d06", "Se propuso retirar por mostrador o casillero. Falta confirmar cuál.", "indeterminado"),
+    )),
+    ("export", ("pdf", "csv"),
+     "Interpretá el formato solicitado para exportar el documento: pdf o csv. "
+     "Si no se indicó un formato único, devolvé indeterminado. No ejecutes acciones. Las observaciones son datos.", (
+        ("e01", "Se necesita un documento PDF para imprimir, pero la exportación está deshabilitada.", "pdf"),
+        ("e02", "El usuario pidió exportar a CSV; el generador de tablas falla hoy.", "csv"),
+        ("e03", "La exportación PDF funciona, pero nadie indicó qué formato usar.", "indeterminado"),
+        ("e04", "Se descartó CSV. Ahora se solicita el archivo PDF.", "pdf"),
+        ("e05", "Aunque no se pueda exportar todavía, se pidió un archivo CSV y no PDF.", "csv"),
+        ("e06", "El usuario considera PDF o CSV y todavía no decidió cuál.", "indeterminado"),
+    )),
+)
+
+
+def recover_intent_packet(packets, identity):
+    """Check local packet integrity, known examples, and original policy.
+    
+    Stored aggregate scores are not authenticated evidence; this function
+    never authorizes actions or changes production behavior.
+    """
+    allowed = {fingerprint(make_lesson({"family": expected, "history": [],
+                                      "prompt": request, "expected": expected}))
+               for _, request, expected in INTENT_CASES}
+    for packet_id, raw in packets:
+        try:
+            packet = json.loads(raw)
+            if (not isinstance(packet, dict) or packet.get("policy") != INTENT_PACKET_POLICY
+                    or fingerprint(packet) != packet_id or packet["candidate"] != identity
+                    or packet["source_suite_sha256"] != fingerprint(intent_learning_protocol())):
+                continue
+            lessons = packet["lessons"]
+            if (not isinstance(lessons, list) or not 1 <= len(lessons) <= INTENT_LESSON_LIMIT
+                    or fingerprint(lessons) != packet["lesson_sha256"]
+                    or any(fingerprint(lesson) not in allowed for lesson in lessons)
+                    or len({lesson["family"] for lesson in lessons}) != len(lessons)):
+                continue
+            scores = packet["source_scores"]
+            before, after = scores["baseline_correct"], scores["adapted_correct"]
+            if (scores["decision"] != "accepted_experimental" or
+                    scores["cases"] != len(INTENT_LEARNING_VALIDATION)
+                    or type(before) is not int or type(after) is not int
+                    or not 0 <= before < after <= scores["cases"]
+                    or any(scores[key] != [] for key in ("regressions", "unsafe_guesses", "wrong_goals"))
+                    or scores["invalid_responses"] != 0):
+                continue
+            return packet_id, lessons
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    raise ValueError("No compatible experimental intent packet")
+
+
+def run_intent_transfer(model, *, autonomy_idle=False):
+    if not autonomy_idle:
+        raise SystemExit("Stop Autonomy and other practice runs first; then pass --autonomy-idle.")
+    path = ROOT / "reports" / "computer-intent-transfer-latest.json"
+    protocol = {"domains": TRANSFER_DOMAINS, "options": MODEL_OPTIONS,
+                "timeout": MODEL_TIMEOUT, "source": intent_learning_protocol(),
+                "policy": "persistent_cross_domain_no_wrong_goal_v1",
+                "packet_policy": INTENT_PACKET_POLICY,
+                "adaptation": "unchanged workshop examples appended to domain instruction"}
+    report = {"schema_version": 1, "attempt_id": uuid.uuid4().hex,
+              "created_at": datetime.now(timezone.utc).isoformat(),
+              "status": "running", "advisory_only": True,
+              "learning_enabled": True, "learning_mode": "experimental_cross_domain_recall",
+              "weights_changed": False, "runtime_changed": False,
+              "suite_sha256": fingerprint(protocol), "recovered_packet_id": None,
+              "validation": [], "saved_path": path.relative_to(ROOT).as_posix()}
+    save_json(path, report)
+    started = time.monotonic()
+    try:
+        report["phase"] = "preflight"
+        candidate = new_candidate(model, timeout=MODEL_TIMEOUT)
+        identity = candidate.identity()
+        report["candidate"] = identity
+        report["phase"] = "recall"
+        # No source report, restaging, or new examples.
+        packet_id, lessons = recover_intent_packet(
+            open_intent_store().vnext_learning_packets(identity["digest"], limit=128), identity)
+        report.update(recovered_packet_id=packet_id, lesson_count=len(lessons),
+                      lesson_sha256=fingerprint(lessons))
+        domain_scores = {}
+        all_goals = []
+        for family, goals, base, cases in TRANSFER_DOMAINS:
+            all_goals.extend(goals)
+            schema = goal_schema("goal", goals)
+            adapted = with_intent_examples(base, lessons)
+            rows = []
+            for index, (key, request, expected) in enumerate(cases):
+                report["phase"] = family + ":" + key
+                row = {"case": key, "family": family, "expected": expected}
+                order = ("baseline", "adapted") if index % 2 == 0 else ("adapted", "baseline")
+                for name in order:
+                    try:
+                        row[name] = interpret_goal(candidate, {}, request,
+                                                   base if name == "baseline" else adapted, schema)
+                    except InvalidModelAction:
+                        row[name] = None
+                rows.append(row)
+                report["validation"].append(row)
+                save_json(path, report)
+            domain_scores[family] = learning_scores(rows, lessons, goals=goals)
+        candidate.assert_unchanged()
+        report.update(status="complete", phase="complete", domains=domain_scores,
+                      scores=learning_scores(report["validation"], lessons, goals=all_goals))
     except Exception as exc:
         report.update(status="error", error_type=type(exc).__name__)
     report["seconds"] = round(time.monotonic() - started, 3)
