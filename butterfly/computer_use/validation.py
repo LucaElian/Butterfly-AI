@@ -56,7 +56,7 @@ def evaluate_case(candidate, entry):
     }
 
 
-def run(model, *, autonomy_idle=False):
+def run(model, *, autonomy_idle=False, stop_requested=None):
     if not autonomy_idle:
         raise SystemExit("Stop Autonomy and other practice runs first; then pass --autonomy-idle.")
     path = ROOT / "reports" / "computer-validation-latest.json"
@@ -71,6 +71,7 @@ def run(model, *, autonomy_idle=False):
         "model_timeout_seconds": MODEL_TIMEOUT,
         "max_steps_per_case": MAX_STEPS,
         "stop_on_verification_failure": True,
+        "cooperative_stop_between_cases": True,
     }
     report = {
         "schema_version": 1, "attempt_id": uuid.uuid4().hex,
@@ -85,9 +86,17 @@ def run(model, *, autonomy_idle=False):
     started = time.monotonic()
     try:
         report["phase"] = "preflight"
+        if stop_requested is not None and stop_requested():
+            report["status"] = "stopped"
+            report["seconds"] = round(time.monotonic() - started, 3)
+            save_json(path, report)
+            return report
         candidate = new_candidate(model, timeout=MODEL_TIMEOUT)
         report["candidate"] = candidate.identity()
         for entry in entries:
+            if stop_requested is not None and stop_requested():
+                report["status"] = "stopped"
+                break
             report["phase"] = entry[1]
             row = evaluate_case(candidate, entry)
             report["cases"].append(row)
@@ -98,6 +107,8 @@ def run(model, *, autonomy_idle=False):
                 break
             save_json(path, report)
         candidate.assert_unchanged()
+        if report["status"] == "running" and stop_requested is not None and stop_requested():
+            report["status"] = "stopped"
         if report["status"] == "running":
             report["status"] = "passed" if report["passed"] == len(entries) else "failed"
             report["phase"] = "complete"

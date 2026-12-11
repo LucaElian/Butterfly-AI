@@ -309,3 +309,16 @@ def test_transfer_uses_sqlite_without_source_report(tmp_path, monkeypatch):
     assert len(seen) == 24
     assert not (tmp_path / "reports" / "computer-intent-learning-latest.json").exists()
     assert len(store.vnext_learning_packets(identity["digest"])) == 1
+
+
+def test_validation_cooperative_stop_between_owned_cases(tmp_path, monkeypatch):
+    monkeypatch.setattr(validation, "ROOT", tmp_path)
+    monkeypatch.setattr(validation, "new_candidate", lambda *a, **k: Candidate())
+    seen = []
+    def evaluate(candidate, entry):
+        seen.append(entry)
+        return {"passed": True, "halt": False}
+    monkeypatch.setattr(validation, "evaluate_case", evaluate)
+    report = validation.run("test", autonomy_idle=True, stop_requested=lambda: bool(seen))
+    assert len(seen) == report["attempted"] == 1
+    assert report["status"] == "stopped"

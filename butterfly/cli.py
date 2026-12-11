@@ -422,11 +422,15 @@ def command_autonomy(args):
 def command_autonomy_loop(args):
     from .learning.autonomy_loop import run_autonomy_loop
 
-    run_autonomy_loop(
+    report = run_autonomy_loop(
         cycles=args.cycles,
         sleep_seconds=args.sleep_seconds,
         run_teacher=not args.no_teacher,
+        computer_model=args.computer_model,
     )
+    diagnostic = report.get("computer_report") or {}
+    if diagnostic.get("status") in {"error", "safety_stop"}:
+        raise SystemExit(1)
 
 
 def command_stop_autonomy(_args):
@@ -925,6 +929,8 @@ def build_parser():
     sp.add_argument("--cycles", type=int, default=0)
     sp.add_argument("--sleep-seconds", type=int, default=None)
     sp.add_argument("--no-teacher", action="store_true")
+    sp.add_argument("--computer-model", default=None,
+                    help="Opt in to one owned Windows diagnostic before Autonomy; no concurrent runs")
     sp.set_defaults(func=command_autonomy_loop)
 
     sp = sub.add_parser("autonomy")

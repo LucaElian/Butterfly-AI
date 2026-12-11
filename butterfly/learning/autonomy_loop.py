@@ -39,12 +39,21 @@ def print_autonomy_status() -> None:
     print("Fixed held-out leaks                  : 0")
 
 
+def run_computer_diagnostic(model, stop_requested):
+    # The loop serializes this phase before teacher/training. The caller must
+    # still ensure no separate Autonomy or practice process is running.
+    from ..computer_use.validation import run
+
+    return run(model, autonomy_idle=True, stop_requested=stop_requested)
+
+
 def run_autonomy_loop(
     *,
     cycles: int = 0,
     sleep_seconds: int | None = None,
     run_teacher: bool = True,
     clear_stale_stop: bool = True,
+    computer_model: str | None = None,
 ) -> dict[str, Any]:
     sleep_seconds = int(
         os.environ.get("BUTTERFLY_AUTONOMY_LOOP_SLEEP_SECONDS", "900")
@@ -73,6 +82,21 @@ def run_autonomy_loop(
 
     completed = 0
     last_report: dict[str, Any] | None = None
+    computer_report: dict[str, Any] | None = None
+    if computer_model is not None and not stop_path.exists():
+        print("Computer Use: diagnostico experimental previo al entrenamiento.")
+        try:
+            computer_report = run_computer_diagnostic(computer_model, stop_path.exists)
+        except Exception as exc:
+            computer_report = {"status": "error", "error_type": type(exc).__name__}
+        print("Computer Use: status={} passed={}/{} report={}".format(
+            computer_report.get("status"), computer_report.get("passed", 0),
+            computer_report.get("planned", 0), computer_report.get("saved_path", "-")))
+        if computer_report.get("status") not in {"passed", "failed"}:
+            print("Computer Use detenido o no verificable. No se inicia el entrenamiento.")
+            return {"cycles_completed": 0, "stop_path": str(stop_path),
+                    "last_report": None, "computer_report": computer_report}
+
     while cycles == 0 or completed < cycles:
         if stop_path.exists():
             print("STOP_AUTONOMY presente antes del proximo ciclo; loop termina.")
@@ -124,4 +148,5 @@ def run_autonomy_loop(
         "cycles_completed": completed,
         "stop_path": str(stop_path),
         "last_report": last_report,
+        **({"computer_report": computer_report} if computer_model is not None else {}),
     }

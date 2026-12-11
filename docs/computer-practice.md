@@ -750,3 +750,48 @@ case regressions, invalid responses or wrong/guessed goals. A tie is
 inconclusive, not evidence of transfer. No new packet is stored, no UI
 actions or weight changes, no production adoption. Report:
 reports/computer-intent-abstraction-latest.json.
+
+
+## Integration milestone: one coordinated runtime
+
+The local experiments established owned Windows actions, verified state
+transitions, synthetic in-context corrections and SQLite recall. Direct
+cross-domain example transfer failed (8/12 before and after, including two
+guessed goals). Stop expanding one-off classification probes as the main
+development strategy.
+
+The current Autonomy trainer operates on the legacy brain and its
+ACTIVE/LAB/CANDIDATE registry. The Ollama candidates used here expose
+inference, not training, to the probe. Verified experiences for legacy
+training have a separate contract (curriculum/family provenance,
+verified status, quality, protected evaluation). Experimental SQLite
+packets and fixture success must not be relabeled as approved training
+data. A backend-specific training/evaluation bridge is still missing.
+
+First integration: optional `autonomy-loop --computer-model <installed-tag>`
+runs the existing owned Windows nine-case diagnostic once, before the
+ordinary teacher and training phases, in the same invocation. It does
+not add a second scheduler, install a model, or learn from test results.
+A safe score failure is advisory; error, verification/safety stop or
+cooperative stop prevents the combined invocation from starting training.
+The existing STOP file is checked between complete fixture episodes
+(not immediate interruption during an in-flight model request or UI
+operation). Do not launch another Autonomy/practice process concurrently;
+there is no cross-process exclusion in this bridge. Without the flag,
+the previous loop behavior is unchanged. CI now includes loop tests.
+
+Next engineering milestones:
+1. Establish backend-specific capability evidence and identify what
+   training/runtime interfaces are missing for vNext. Keep model identity,
+   data provenance and evaluation separation.
+2. Build a budgeted practice/experience interface with disjoint exam and
+   development material; connect only verified development examples to
+   the appropriate learner. Keep protected metrics and permission gates.
+3. Verify hardware and candidate training compatibility before choosing
+   LoRA/QLoRA or other training methods; evaluate an isolated candidate,
+   never promote on these exploratory scores.
+4. Extend to authorized real applications through semantic controls and
+   independently checked outcomes. No unbounded computer control.
+
+This milestone coordinates execution; it is not automatic selection of
+practice goals, weight training of Ollama, or autonomous improvement.
