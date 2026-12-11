@@ -34,3 +34,30 @@ A lower loss on this example is not evidence of improved general ability.
 
 The next step after feasibility is a backend-specific learning interface
 using verified development experiences and disjoint evaluation material.
+
+
+## Supervised pilot on generated dialogue
+
+Local smoke attempt 513d284b6da64208bf44346eda0e2063 completed with
+7.46 GiB available RAM, 494032768 base parameters and 270336 trainable
+parameters. Loss 1.110949 -> 0.901775, two steps in 0.757 and 0.753 s,
+6.812 s total. Adapter changed and was saved; no generalization claim.
+
+```bash
+.venv/lora/Scripts/python.exe -m butterfly vnext-train-smoke --model-dir .venv/lora-model --autonomy-idle --pilot
+```
+
+Reuses the vNext dialogue generator, exact-match evaluator and protected
+family metrics. A fresh adapter is trained on 24 development cases from
+four generated banks (one step per case); a fifth bank supplies nine
+validation cases with disjoint synthetic identifiers. Compare greedy
+generation with the adapter disabled before training and enabled afterward,
+without retrieved examples or answer hints. Validation is not used for
+updates. Accept experimentally only strict improvement with no individual
+or family regression. Public templates are not a sealed independent exam;
+this is not Computer Use training or proof of general intelligence.
+The adapter is retained as an isolated experimental artifact regardless
+of score, never promoted; the source model file is hashed before/after.
+The report preserves the seed, fingerprints, scores and rows locally.
+A Ctrl+C stops the pilot without changing the registered brain. No new
+packages or downloads. The original two-step smoke mode remains available.
