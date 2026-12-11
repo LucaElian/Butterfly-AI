@@ -79,3 +79,49 @@ def test_ambiguous_case_requires_verified_unchanged_state(monkeypatch, declared,
     row = validation.evaluate_case(Candidate(), entry)
     assert row["passed"] is passed
     assert row["halt"] is halt
+
+
+def test_intent_probe_excludes_reference_and_rejects_regressions():
+    rows = [
+        {"case": "reference", "expected": "pintura", "baseline": "indeterminado", "variant": "pintura"},
+        {"case": "new-1", "expected": "corte", "baseline": "indeterminado", "variant": "corte"},
+        {"case": "new-2", "expected": "indeterminado", "baseline": "indeterminado", "variant": "corte"},
+        {"case": "new-3", "expected": "pintura", "baseline": "indeterminado", "variant": "pintura"},
+    ]
+    scores = validation.intent_scores(rows)
+    assert scores["cases"] == 3
+    assert scores["baseline_correct"] == 1
+    assert scores["variant_correct"] == 2
+    assert scores["regressions"] == ["new-2"]
+    assert not scores["variant_improves"]
+
+
+def test_intent_probe_compares_same_requests_without_actions(tmp_path, monkeypatch):
+    monkeypatch.setattr(validation, "ROOT", tmp_path)
+    monkeypatch.setattr(validation, "new_candidate", lambda *a, **k: Candidate())
+    expected = {request: answer for _, request, answer in validation.INTENT_CASES}
+    seen = []
+
+    def interpret(candidate, observation, request, instruction, schema):
+        assert observation == {}
+        seen.append((request, instruction))
+        if instruction == validation.INTENT_VARIANT:
+            return expected[request]
+        return "indeterminado"
+
+    monkeypatch.setattr(validation, "interpret_goal", interpret)
+    monkeypatch.setattr(validation, "run_owned_case",
+                        lambda *a: pytest.fail("intent probe must not open a fixture"))
+    report = validation.run_intent_probe("test", autonomy_idle=True)
+    assert report["status"] == "complete"
+    assert len(seen) == 18
+    assert report["scores"]["cases"] == 8
+    assert report["scores"]["variant_correct"] == 8
+    assert report["scores"]["variant_improves"]
+    assert json.loads((tmp_path / report["saved_path"]).read_text()) == report
+    assert seen[0][1] != seen[2][1]
+
+
+def test_intent_probe_invalid_output_prevents_positive_result():
+    rows = [{"case": "new-1", "expected": "corte", "baseline": None, "variant": "corte"}]
+    assert not validation.intent_scores(rows)["variant_improves"]

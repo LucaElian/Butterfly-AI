@@ -464,11 +464,12 @@ def command_computer_practice(args):
 
 
 def command_computer_validate(args):
-    from .computer_use.validation import run
+    from .computer_use.validation import run, run_intent_probe
 
-    report = run(args.model, autonomy_idle=args.autonomy_idle)
+    validate = run_intent_probe if args.intent_probe else run
+    report = validate(args.model, autonomy_idle=args.autonomy_idle)
     print(json.dumps(report, indent=2, ensure_ascii=False))
-    if report["status"] != "passed":
+    if report["status"] != ("complete" if args.intent_probe else "passed"):
         raise SystemExit(1)
 
 
@@ -830,6 +831,8 @@ def build_parser():
     sp.add_argument("--model", required=True)
     sp.add_argument("--autonomy-idle", action="store_true",
                     help="Confirm that Autonomy is stopped and no other practice is running")
+    sp.add_argument("--intent-probe", action="store_true",
+                    help="Compare goal-only prompts without opening windows or executing actions")
     sp.set_defaults(func=command_computer_validate)
 
     sp = sub.add_parser("computer-practice-delivery", help="Interpret and execute a goal in an owned pickup workflow")

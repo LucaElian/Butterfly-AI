@@ -603,3 +603,24 @@ automatic process detection. Do not start parallel practice runs.
 The exit status is zero only when all nine cases pass; a safety stop,
 error or incorrect goal returns nonzero. An abrupt interruption can
 leave an incomplete running report. CI covers simulated tests only.
+
+
+### Isolated intent comparison
+
+```bash
+python -m butterfly computer-validate --model llama3.1:8b --autonomy-idle --intent-probe
+```
+
+After a local nine-case validation returned 8/9, the sole incorrect goal
+was abstention on an explicit paint request with the station unavailable.
+This paired exploratory probe compares the existing request-only
+instruction with a formulation separating the requested goal from
+feasibility. It uses 18 local generations on nine synthetic requests,
+alternating prompt order. The original failed request is diagnostic only;
+the score uses eight additional cases created after observing that error,
+not a sealed test set. The same schema, model and decoding options are
+used throughout. Invalid output is recorded, and any regression on the
+additional cases or invalid response prevents a positive comparison.
+No windows, actions, downloads, remote calls, training or automatic
+prompt adoption. The report is local at reports/computer-intent-probe-latest.json.
+A complete status means the comparison ran, not that either prompt passed.
