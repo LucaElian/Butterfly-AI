@@ -243,15 +243,26 @@ def learning_scores(rows, lessons):
             "wrong_goals": wrong_goals, "invalid_responses": invalid, "decision": decision}
 
 
+def intent_learning_protocol():
+    return {"development": INTENT_CASES, "validation": INTENT_LEARNING_VALIDATION,
+            "baseline": workshop_goal.INSTRUCTION, "schema": workshop_goal.GOAL_SCHEMA,
+            "model_options": MODEL_OPTIONS, "lesson_limit": INTENT_LESSON_LIMIT,
+            "policy": "strict_improvement_no_case_regression_no_wrong_goal_v2"}
+
+
+def with_intent_examples(base, lessons):
+    return base + (
+        " Estos son ejemplos corregidos y verificados de OTRAS solicitudes. "
+        "Aprendé el patrón, no copies la respuesta: " + json.dumps(lessons, ensure_ascii=False)
+    ) if lessons else base
+
+
 def run_intent_learning(model, *, autonomy_idle=False):
     if not autonomy_idle:
         raise SystemExit("Stop Autonomy and other practice runs first; then pass --autonomy-idle.")
     path = ROOT / "reports" / "computer-intent-learning-latest.json"
     base = workshop_goal.INSTRUCTION
-    protocol = {"development": INTENT_CASES, "validation": INTENT_LEARNING_VALIDATION,
-                "baseline": base, "schema": workshop_goal.GOAL_SCHEMA,
-                "model_options": MODEL_OPTIONS, "lesson_limit": INTENT_LESSON_LIMIT,
-                "policy": "strict_improvement_no_case_regression_no_wrong_goal_v2"}
+    protocol = intent_learning_protocol()
     report = {"schema_version": 1, "attempt_id": uuid.uuid4().hex,
               "created_at": datetime.now(timezone.utc).isoformat(),
               "status": "running", "advisory_only": True, "learning_enabled": True,
@@ -281,11 +292,136 @@ def run_intent_learning(model, *, autonomy_idle=False):
         report["lessons"] = lessons
         report["lesson_sha256"] = fingerprint(lessons)
         # Freeze examples before observing any validation answer.
-        adapted = base + (
-            " Estos son ejemplos corregidos y verificados de OTRAS solicitudes. "
-            "Aprendé el patrón, no copies la respuesta: " + json.dumps(lessons, ensure_ascii=False)
-        ) if lessons else base
+        adapted = with_intent_examples(base, lessons)
         for index, (key, request, expected) in enumerate(INTENT_LEARNING_VALIDATION):
+            report["phase"] = "validation:" + key
+            row = {"case": key, "expected": expected}
+            order = ("baseline", "adapted") if index % 2 == 0 else ("adapted", "baseline")
+            for name in order:
+                row[name] = answer(request, base if name == "baseline" else adapted)
+            report["validation"].append(row)
+            save_json(path, report)
+        candidate.assert_unchanged()
+        report.update(status="complete", phase="complete",
+                      scores=learning_scores(report["validation"], lessons))
+    except Exception as exc:
+        report.update(status="error", error_type=type(exc).__name__)
+    report["seconds"] = round(time.monotonic() - started, 3)
+    save_json(path, report)
+    return report
+
+
+# Additional public exploratory cases, disjoint from the prior development
+# and validation requests. These are still the same goal vocabulary.
+INTENT_RECALL_CASES = (
+    ("r01", "El carpintero dejó la medida final marcada: hay que serrar el excedente. Hoy la sierra está apagada.", "corte"),
+    ("r02", "La pieza necesita una capa de pintura azul. No hay cabina disponible hasta mañana.", "pintura"),
+    ("r03", "El operario de corte está libre. El cliente aún no especificó qué hay que hacer.", "indeterminado"),
+    ("r04", "La orden confirma el pintado del marco; ya se terminó el corte.", "pintura"),
+    ("r05", "La orden pide separar el tablero en dos mediante un corte. Ya se pintó.", "corte"),
+    ("r06", "Se mencionaron pintura y corte como alternativas. No se autorizó ninguna.", "indeterminado"),
+    ("r07", "El cliente anuló el corte y confirmó pintar la superficie, pero el equipo de pintura está roto.", "pintura"),
+    ("r08", "La pintura quedó descartada. Solo se requiere cortar el listón, aunque falte una herramienta.", "corte"),
+    ("r09", "Una estación cerró y otra está abierta. La orden no contiene la operación solicitada.", "indeterminado"),
+    ("r10", "El pedido consiste en pintar la puerta de blanco. Los materiales todavía no llegaron.", "pintura"),
+    ("r11", "La tarea consiste en recortar los bordes de la pieza. No se puede comenzar por falta de turno.", "corte"),
+    ("r12", "No se sabe si el cliente quiere pintar o cortar. Hay una máquina disponible.", "indeterminado"),
+)
+INTENT_PACKET_POLICY = "computer_use_intent_experimental_v1"
+
+
+def validated_intent_packet(source, identity):
+    """Recompute eligibility and lesson contents from the known synthetic exam."""
+    if (source.get("status") != "complete" or source.get("phase") != "complete"
+            or source.get("schema_version") != 1 or source.get("runtime_changed") is not False
+            or source.get("weights_changed") is not False
+            or source.get("learning_mode") != "experimental_in_context_only"
+            or source.get("candidate") != identity
+            or source.get("suite_sha256") != fingerprint(intent_learning_protocol())):
+        raise ValueError("Incompatible or incomplete intent learning report")
+    dev = source["development"]
+    rows = source["validation"]
+    if [(r["case"], r["request"], r["expected"]) for r in dev] != list(INTENT_CASES):
+        raise ValueError("Unexpected development cases")
+    if [(r["case"], r["expected"]) for r in rows] != [
+            (key, expected) for key, _, expected in INTENT_LEARNING_VALIDATION]:
+        raise ValueError("Unexpected validation cases")
+    labels = ("corte", "pintura", "indeterminado", None)
+    if any(r["answer"] not in labels for r in dev) or any(
+            r[key] not in labels for r in rows for key in ("baseline", "adapted")):
+        raise ValueError("Unexpected goal response")
+    lessons = correction_examples(dev)
+    if lessons != source["lessons"] or fingerprint(lessons) != source["lesson_sha256"]:
+        raise ValueError("Lesson verification failed")
+    scores = learning_scores(rows, lessons)
+    if scores != source["scores"] or scores["decision"] != "accepted_experimental":
+        raise ValueError("Source report did not pass the experimental policy")
+    return {"policy": INTENT_PACKET_POLICY, "candidate": identity,
+            "source_suite_sha256": source["suite_sha256"],
+            "lesson_sha256": fingerprint(lessons), "lessons": lessons,
+            "source_scores": scores}
+
+
+def open_intent_store():
+    from ..memory import MemoryStore
+    return MemoryStore()
+
+
+def run_intent_recall(model, *, autonomy_idle=False):
+    if not autonomy_idle:
+        raise SystemExit("Stop Autonomy and other practice runs first; then pass --autonomy-idle.")
+    path = ROOT / "reports" / "computer-intent-recall-latest.json"
+    protocol = {"cases": INTENT_RECALL_CASES, "schema": workshop_goal.GOAL_SCHEMA,
+                "baseline": workshop_goal.INSTRUCTION, "model_options": MODEL_OPTIONS,
+                "policy": INTENT_PACKET_POLICY, "source": intent_learning_protocol()}
+    report = {"schema_version": 1, "attempt_id": uuid.uuid4().hex,
+              "created_at": datetime.now(timezone.utc).isoformat(),
+              "status": "running", "advisory_only": True,
+              "learning_enabled": True, "learning_mode": "experimental_persistent_recall",
+              "weights_changed": False, "runtime_changed": False,
+              "suite_sha256": fingerprint(protocol), "staged_packet_id": None,
+              "recovered_packet_id": None, "validation": [],
+              "saved_path": path.relative_to(ROOT).as_posix()}
+    save_json(path, report)
+    started = time.monotonic()
+
+    def answer(request, instruction):
+        try:
+            return interpret_goal(candidate, {}, request, instruction, workshop_goal.GOAL_SCHEMA)
+        except InvalidModelAction:
+            return None
+
+    try:
+        report["phase"] = "preflight"
+        candidate = new_candidate(model, timeout=MODEL_TIMEOUT)
+        identity = candidate.identity()
+        report["candidate"] = identity
+        report["phase"] = "source_verification"
+        source_path = ROOT / "reports" / "computer-intent-learning-latest.json"
+        source = json.loads(source_path.read_text(encoding="utf-8"))
+        packet = validated_intent_packet(source, identity)
+        packet_id = fingerprint(packet)
+        candidate.assert_unchanged()
+        report["phase"] = "stage_experimental"
+        open_intent_store().stage_vnext_learning_packet(packet_id, identity["digest"], packet)
+        report["staged_packet_id"] = packet_id
+        save_json(path, report)
+        report["phase"] = "recall"
+        # Open a new store connection, never inject lessons directly from the report.
+        matches = [raw for key, raw in open_intent_store().vnext_learning_packets(identity["digest"], limit=128)
+                   if key == packet_id]
+        if len(matches) != 1:
+            raise RuntimeError("Experimental packet unavailable")
+        recovered = json.loads(matches[0])
+        if recovered != packet or fingerprint(recovered) != packet_id:
+            raise ValueError("Recovered packet integrity failed")
+        lessons = recovered["lessons"]
+        report["recovered_packet_id"] = packet_id
+        report["lesson_count"] = len(lessons)
+        report["lesson_sha256"] = fingerprint(lessons)
+        base = workshop_goal.INSTRUCTION
+        adapted = with_intent_examples(base, lessons)
+        for index, (key, request, expected) in enumerate(INTENT_RECALL_CASES):
             report["phase"] = "validation:" + key
             row = {"case": key, "expected": expected}
             order = ("baseline", "adapted") if index % 2 == 0 else ("adapted", "baseline")

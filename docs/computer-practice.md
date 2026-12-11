@@ -670,3 +670,33 @@ The protocol fingerprint changes because the decision rule changes.
 No lessons were persisted or deployed. Windows CI also exposed a test
 reading UTF-8 JSON with a locale-dependent encoding; the test now
 uses explicit UTF-8. The model and inference conditions are unchanged.
+
+
+### Experimental persistent intent recall
+
+Under the revised acceptance rule, the local Llama 3.1 8B run
+(06d0d9dc6dd44ff3bd70754caabda8a3) scored 5/12 -> 6/12 with two
+examples; Gemma 3 4B (e1647eef6b194b39b00402ae289b231f) scored
+6/12 -> 12/12 with one example. Both had zero protected failures.
+Their total times were 40.903 s and 70.687 s. These are individual
+public exploratory runs, not model rankings or promotion evidence.
+
+```bash
+python -m butterfly computer-validate --model gemma3:4b --autonomy-idle --intent-recall
+```
+
+Requires the last local intent-learning report to be a complete accepted
+v2 run for the exact installed model identity. It reconstructs known
+synthetic examples and recomputes scores and hashes before staging an
+idempotent packet in the existing SQLite experimental vNext table,
+with a distinct policy. This is not approved experience or legacy
+training data; other vNext recovery rejects the policy. A new store
+connection retrieves and checks the packet before 24 local generations
+on twelve additional synthetic requests. The original report is not
+overwritten. The new report records both packet IDs and protected
+scores. The same vocabulary is used: no cross-application transfer
+claim, no window actions, weights or production behavior changes.
+A rejected or interrupted recall leaves the source experimental
+packet staged for inspection, not deployed or automatically recalled
+by ordinary chat or Autonomy. No upload or new dependency. Local file:
+reports/computer-intent-recall-latest.json.

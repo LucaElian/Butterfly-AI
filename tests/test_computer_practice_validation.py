@@ -188,3 +188,71 @@ def test_learning_rejects_wrong_explicit_goal_even_if_baseline_abstained():
     assert scores["regressions"] == scores["unsafe_guesses"] == []
     assert scores["wrong_goals"] == ["v04"]
     assert scores["decision"] == "rejected_protected_outcomes"
+
+
+def accepted_source():
+    dev = [{"case": key, "request": request, "expected": expected,
+            "answer": "indeterminado"} for key, request, expected in validation.INTENT_CASES]
+    rows = [{"case": key, "expected": expected, "baseline": "indeterminado", "adapted": expected}
+            for key, _, expected in validation.INTENT_LEARNING_VALIDATION]
+    lessons = validation.correction_examples(dev)
+    return {"status": "complete", "phase": "complete", "schema_version": 1,
+            "runtime_changed": False, "weights_changed": False,
+            "learning_mode": "experimental_in_context_only", "candidate": Candidate().identity(),
+            "suite_sha256": validation.fingerprint(validation.intent_learning_protocol()),
+            "development": dev, "validation": rows, "lessons": lessons,
+            "lesson_sha256": validation.fingerprint(lessons),
+            "scores": validation.learning_scores(rows, lessons)}
+
+
+@pytest.mark.parametrize("change", ["wrong_model", "tampered_lesson", "wrong_goal", "incomplete"])
+def test_recall_rejects_ineligible_source(change):
+    source = accepted_source()
+    if change == "wrong_model":
+        source["candidate"]["digest"] = "other"
+    elif change == "tampered_lesson":
+        source["lessons"][0]["answer"] = "indeterminado"
+    elif change == "wrong_goal":
+        source["validation"][0]["adapted"] = "corte"
+        source["scores"] = validation.learning_scores(source["validation"], source["lessons"])
+    else:
+        source["status"] = "running"
+    with pytest.raises(ValueError):
+        validation.validated_intent_packet(source, Candidate().identity())
+
+
+def test_recall_roundtrip_with_existing_sqlite_store(tmp_path, monkeypatch):
+    from butterfly.memory import MemoryStore
+    from butterfly.learning.vnext_learning import recover_lessons
+
+    monkeypatch.setattr(validation, "ROOT", tmp_path)
+    monkeypatch.setattr(validation, "new_candidate", lambda *a, **k: Candidate())
+    monkeypatch.setattr(validation, "open_intent_store", lambda: MemoryStore(tmp_path / "test.sqlite"))
+    source_path = tmp_path / "reports" / "computer-intent-learning-latest.json"
+    validation.save_json(source_path, accepted_source())
+    before = source_path.read_bytes()
+    expected = {request: answer for _, request, answer in validation.INTENT_RECALL_CASES}
+    assert not set(expected) & {request for _, request, _ in validation.INTENT_CASES}
+    assert not set(expected) & {request for _, request, _ in validation.INTENT_LEARNING_VALIDATION}
+
+    def interpret(candidate, observation, request, instruction, schema):
+        assert observation == {}
+        assert all(text not in instruction for text in expected)
+        return "indeterminado" if instruction == validation.workshop_goal.INSTRUCTION else expected[request]
+
+    monkeypatch.setattr(validation, "interpret_goal", interpret)
+    monkeypatch.setattr(validation, "run_owned_case", lambda *a: pytest.fail("no UI allowed"))
+    report = validation.run_intent_recall("test", autonomy_idle=True)
+    assert report["status"] == "complete"
+    assert report["staged_packet_id"] == report["recovered_packet_id"]
+    assert report["scores"]["adapted_correct"] == 12
+    assert report["scores"]["decision"] == "accepted_experimental"
+    assert source_path.read_bytes() == before
+    store = MemoryStore(tmp_path / "test.sqlite")
+    packets = store.vnext_learning_packets("test-digest")
+    assert len(packets) == 1
+    assert store.approved_experiences() == []
+    assert recover_lessons(packets, "test-digest", []) == ({}, [])
+    second = validation.run_intent_recall("test", autonomy_idle=True)
+    assert second["staged_packet_id"] == report["staged_packet_id"]
+    assert len(store.vnext_learning_packets("test-digest")) == 1
