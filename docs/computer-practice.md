@@ -724,3 +724,29 @@ exam. No UI dispatch, training, report upload, or production adoption.
 24 local generations; per-domain and aggregate scores, including wrong
 explicit goals and invented goals. A completed comparison can reject
 transfer. The local report is reports/computer-intent-transfer-latest.json.
+
+
+### Abstract lesson transfer
+
+Gemma's independent recall/transfer run 2383481984494c28b7a76aa07e4e1cb1
+recovered the same packet from SQLite without the source report.
+Both baseline and raw-example conditions scored 8/12 in 43.703 s.
+Both guessed goals on d03 and d06; neither recognized e02 or e05.
+Cross-domain transfer was rejected.
+
+```bash
+python -m butterfly computer-validate --model gemma3:4b --autonomy-idle --intent-abstract
+```
+
+The next advisory experiment generates one bounded abstract principle
+from the recovered verified examples, before any evaluation request is
+presented. It compares baseline, raw example recall and abstract rule
+on twelve new public synthetic print/archive requests with the same
+goal schema and base instruction for all three arms. At most 37 local
+generations. The rule is untrusted text, used only in this isolated
+classification experiment, not as operational authority. A positive
+decision requires strict improvement over both comparators without
+case regressions, invalid responses or wrong/guessed goals. A tie is
+inconclusive, not evidence of transfer. No new packet is stored, no UI
+actions or weight changes, no production adoption. Report:
+reports/computer-intent-abstraction-latest.json.

@@ -468,7 +468,10 @@ def command_computer_validate(args):
         run, run_intent_probe, run_intent_learning, run_intent_recall, run_intent_transfer,
     )
 
-    validate = (run_intent_transfer if args.intent_transfer else run_intent_recall if args.intent_recall
+    from .computer_use.intent_abstraction import run as run_intent_abstraction
+
+    validate = (run_intent_abstraction if args.intent_abstract else
+                run_intent_transfer if args.intent_transfer else run_intent_recall if args.intent_recall
                 else run_intent_learning if args.intent_learn else run_intent_probe if args.intent_probe else run)
     report = validate(args.model, autonomy_idle=args.autonomy_idle)
     # Keep detailed synthetic development material local; print the compact result.
@@ -477,7 +480,7 @@ def command_computer_validate(args):
     if args.intent_learn:
         output["lesson_count"] = len(report["lessons"])
     print(json.dumps(output, indent=2, ensure_ascii=False))
-    if report["status"] != ("complete" if args.intent_probe or args.intent_learn or args.intent_recall or args.intent_transfer else "passed"):
+    if report["status"] != ("complete" if args.intent_probe or args.intent_learn or args.intent_recall or args.intent_transfer or args.intent_abstract else "passed"):
         raise SystemExit(1)
 
 
@@ -848,6 +851,8 @@ def build_parser():
                              help="Stage and test an eligible local intent lesson from persistent experimental memory")
     intent_mode.add_argument("--intent-transfer", action="store_true",
                              help="Test stored intent examples in different synthetic goal domains")
+    intent_mode.add_argument("--intent-abstract", action="store_true",
+                             help="Compare a model-generated abstract lesson with raw examples")
     sp.set_defaults(func=command_computer_validate)
 
     sp = sub.add_parser("computer-practice-delivery", help="Interpret and execute a goal in an owned pickup workflow")
