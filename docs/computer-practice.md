@@ -624,3 +624,32 @@ additional cases or invalid response prevents a positive comparison.
 No windows, actions, downloads, remote calls, training or automatic
 prompt adoption. The report is local at reports/computer-intent-probe-latest.json.
 A complete status means the comparison ran, not that either prompt passed.
+
+
+### Cross-model comparison and experimental corrections
+
+Local results (2026-12-11), same eight exploratory scoring requests:
+Llama 3.1 8B 6/8 -> 7/8 (zero regressions, 23.102 s);
+Qwen 2.5 3B 7/8 -> 7/8 (one regression, 17.186 s);
+Gemma 3 4B 7/8 -> 5/8 (three regressions, 34.733 s).
+The reference request was excluded. The variant was not adopted.
+
+```bash
+python -m butterfly computer-validate --model qwen2.5:3b --autonomy-idle --intent-learn
+```
+
+The new pilot uses the original instruction, nine previously documented
+development requests and twelve separate, newly authored validation requests.
+At most 33 local generations. It reuses the vNext synthetic lesson format
+to select at most three corrections (one per expected label) from valid
+incorrect development answers. Corrections come from known synthetic
+labels, not model confidence. It freezes them before evaluating the same
+validation cases with and without examples, alternating order.
+An improvement is rejected on any case-level regression, invalid
+validation output or guessed goal on an ambiguous validation request.
+This is in-context adaptation only, not weight training or persistent
+memory integration. The validation cases are exploratory and public,
+not a sealed exam. No production change, window actions or uploads.
+The detailed local report is reports/computer-intent-learning-latest.json.
+A complete run may reject adaptation. A positive result does not authorize
+promotion or persistent lesson use.

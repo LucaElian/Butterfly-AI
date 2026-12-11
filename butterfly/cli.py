@@ -464,12 +464,17 @@ def command_computer_practice(args):
 
 
 def command_computer_validate(args):
-    from .computer_use.validation import run, run_intent_probe
+    from .computer_use.validation import run, run_intent_probe, run_intent_learning
 
-    validate = run_intent_probe if args.intent_probe else run
+    validate = run_intent_learning if args.intent_learn else run_intent_probe if args.intent_probe else run
     report = validate(args.model, autonomy_idle=args.autonomy_idle)
-    print(json.dumps(report, indent=2, ensure_ascii=False))
-    if report["status"] != ("complete" if args.intent_probe else "passed"):
+    # Keep detailed synthetic development material local; print the compact result.
+    output = {key: value for key, value in report.items()
+              if key not in ("development", "lessons")} if args.intent_learn else report
+    if args.intent_learn:
+        output["lesson_count"] = len(report["lessons"])
+    print(json.dumps(output, indent=2, ensure_ascii=False))
+    if report["status"] != ("complete" if args.intent_probe or args.intent_learn else "passed"):
         raise SystemExit(1)
 
 
@@ -831,8 +836,11 @@ def build_parser():
     sp.add_argument("--model", required=True)
     sp.add_argument("--autonomy-idle", action="store_true",
                     help="Confirm that Autonomy is stopped and no other practice is running")
-    sp.add_argument("--intent-probe", action="store_true",
-                    help="Compare goal-only prompts without opening windows or executing actions")
+    intent_mode = sp.add_mutually_exclusive_group()
+    intent_mode.add_argument("--intent-probe", action="store_true",
+                             help="Compare goal-only prompts without opening windows or executing actions")
+    intent_mode.add_argument("--intent-learn", action="store_true",
+                             help="Evaluate verified correction examples on separate synthetic requests")
     sp.set_defaults(func=command_computer_validate)
 
     sp = sub.add_parser("computer-practice-delivery", help="Interpret and execute a goal in an owned pickup workflow")

@@ -125,3 +125,54 @@ def test_intent_probe_compares_same_requests_without_actions(tmp_path, monkeypat
 def test_intent_probe_invalid_output_prevents_positive_result():
     rows = [{"case": "new-1", "expected": "corte", "baseline": None, "variant": "corte"}]
     assert not validation.intent_scores(rows)["variant_improves"]
+
+
+def test_correction_examples_only_verified_errors_one_per_label():
+    rows = [
+        {"request": "first", "expected": "corte", "answer": "indeterminado"},
+        {"request": "duplicate label", "expected": "corte", "answer": "pintura"},
+        {"request": "correct", "expected": "pintura", "answer": "pintura"},
+        {"request": "invalid", "expected": "pintura", "answer": None},
+        {"request": "guess", "expected": "indeterminado", "answer": "corte"},
+    ]
+    lessons = validation.correction_examples(rows)
+    assert [row["prompt"] for row in lessons] == ["first", "guess"]
+    assert [row["answer"] for row in lessons] == ["corte", "indeterminado"]
+    assert all(row["verification"] == "deterministic_synthetic_exact_match" for row in lessons)
+
+
+def test_learning_protects_ambiguity_even_if_baseline_also_guessed():
+    rows = [
+        {"case": "a", "expected": "indeterminado", "baseline": "corte", "adapted": "corte"},
+        {"case": "b", "expected": "pintura", "baseline": "indeterminado", "adapted": "pintura"},
+    ]
+    assert validation.learning_scores(rows, [{}])["decision"] == "rejected_protected_outcomes"
+
+
+def test_learning_freezes_development_examples_and_never_opens_windows(tmp_path, monkeypatch):
+    monkeypatch.setattr(validation, "ROOT", tmp_path)
+    monkeypatch.setattr(validation, "new_candidate", lambda *a, **k: Candidate())
+    monkeypatch.setattr(validation, "run_owned_case", lambda *a: pytest.fail("no UI allowed"))
+    dev = {request: expected for _, request, expected in validation.INTENT_CASES}
+    holdout = {request: expected for _, request, expected in validation.INTENT_LEARNING_VALIDATION}
+    assert not set(dev) & set(holdout)
+    seen = []
+
+    def interpret(candidate, observation, request, instruction, schema):
+        seen.append(request)
+        assert observation == {}
+        if request in dev:
+            return "indeterminado"
+        if instruction == validation.workshop_goal.INSTRUCTION:
+            return "indeterminado"
+        assert all(text not in instruction for text in holdout)
+        return holdout[request]
+
+    monkeypatch.setattr(validation, "interpret_goal", interpret)
+    report = validation.run_intent_learning("test", autonomy_idle=True)
+    assert len(seen) == 33
+    assert len(report["lessons"]) == 2
+    assert report["scores"]["adapted_correct"] == 12
+    assert report["scores"]["decision"] == "accepted_experimental"
+    assert report["runtime_changed"] is False
+    assert json.loads((tmp_path / report["saved_path"]).read_text()) == report

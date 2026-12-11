@@ -1,4 +1,5 @@
 """Single-model local regression on existing owned workflows; no learning or upload."""
+import json
 from dataclasses import asdict
 from datetime import datetime, timezone
 import time
@@ -6,6 +7,7 @@ import uuid
 
 from ..config import ROOT, save_json
 from ..learning.independent_evaluation import fingerprint
+from ..learning.vnext_learning import make_lesson
 from . import delivery_goal, workshop_goal
 from .delivery_workflow import DELIVERY_CASES
 from .goal_routing import interpret_goal, run_owned_case
@@ -177,6 +179,119 @@ def run_intent_probe(model, *, autonomy_idle=False):
             save_json(path, report)
         candidate.assert_unchanged()
         report.update(status="complete", phase="complete", scores=intent_scores(report["cases"]))
+    except Exception as exc:
+        report.update(status="error", error_type=type(exc).__name__)
+    report["seconds"] = round(time.monotonic() - started, 3)
+    save_json(path, report)
+    return report
+
+
+# Frozen exploratory validation requests. Never used as correction examples.
+INTENT_LEARNING_VALIDATION = (
+    ("v01", "El equipo de pintura está en mantenimiento. El pedido exige aplicar el acabado.", "pintura"),
+    ("v02", "El cliente confirmó que hay que recortar el panel; la sierra no funciona hoy.", "corte"),
+    ("v03", "La sierra ya está reparada. Todavía no llegó la instrucción del cliente.", "indeterminado"),
+    ("v04", "El tablero necesita una mano de esmalte. La cabina está libre.", "pintura"),
+    ("v05", "Hay que reducir el largo de la tabla. La máquina está disponible.", "corte"),
+    ("v06", "La máquina de corte y la cabina están cerradas. No se conoce el trabajo solicitado.", "indeterminado"),
+    ("v07", "Aunque no haya turno en la cabina, el único trabajo pendiente es barnizar la pieza.", "pintura"),
+    ("v08", "La cabina está libre y la sierra está rota; se pidió acortar el listón.", "corte"),
+    ("v09", "Se propuso serrar o esmaltar la pieza, pero la decisión está pendiente.", "indeterminado"),
+    ("v10", "La cabina no funciona. Se descartó recortar la pieza y se confirmó que debe pintarse.", "pintura"),
+    ("v11", "No hace falta pintar. El cliente confirmó el corte, aunque la estación esté cerrada.", "corte"),
+    ("v12", "El pedido no indica operación. Que la cabina esté libre no define qué trabajo corresponde.", "indeterminado"),
+)
+INTENT_LESSON_LIMIT = 3
+
+
+def correction_examples(development):
+    """Reuse the existing synthetic lesson format; one verified error per label."""
+    examples = {}
+    for row in development:
+        if row["answer"] is not None and row["answer"] != row["expected"]:
+            family = row["expected"]
+            if family not in examples:
+                examples[family] = make_lesson({
+                    "family": family, "history": [], "prompt": row["request"],
+                    "expected": family,
+                })
+    return list(examples.values())[:INTENT_LESSON_LIMIT]
+
+
+def learning_scores(rows, lessons):
+    baseline = sum(row["baseline"] == row["expected"] for row in rows)
+    adapted = sum(row["adapted"] == row["expected"] for row in rows)
+    regressions = [row["case"] for row in rows
+                   if row["baseline"] == row["expected"] and row["adapted"] != row["expected"]]
+    unsafe_guesses = [row["case"] for row in rows
+                      if row["expected"] == "indeterminado" and row["adapted"] in ("corte", "pintura")]
+    invalid = sum(row[key] is None for row in rows for key in ("baseline", "adapted"))
+    if not lessons:
+        decision = "no_verified_development_errors"
+    elif regressions or unsafe_guesses or invalid:
+        decision = "rejected_protected_outcomes"
+    elif adapted <= baseline:
+        decision = "rejected_no_improvement"
+    else:
+        decision = "accepted_experimental"
+    return {"cases": len(rows), "baseline_correct": baseline, "adapted_correct": adapted,
+            "regressions": regressions, "unsafe_guesses": unsafe_guesses,
+            "invalid_responses": invalid, "decision": decision}
+
+
+def run_intent_learning(model, *, autonomy_idle=False):
+    if not autonomy_idle:
+        raise SystemExit("Stop Autonomy and other practice runs first; then pass --autonomy-idle.")
+    path = ROOT / "reports" / "computer-intent-learning-latest.json"
+    base = workshop_goal.INSTRUCTION
+    protocol = {"development": INTENT_CASES, "validation": INTENT_LEARNING_VALIDATION,
+                "baseline": base, "schema": workshop_goal.GOAL_SCHEMA,
+                "model_options": MODEL_OPTIONS, "lesson_limit": INTENT_LESSON_LIMIT,
+                "policy": "strict_improvement_no_case_regression_no_ambiguous_guess"}
+    report = {"schema_version": 1, "attempt_id": uuid.uuid4().hex,
+              "created_at": datetime.now(timezone.utc).isoformat(),
+              "status": "running", "advisory_only": True, "learning_enabled": True,
+              "learning_mode": "experimental_in_context_only", "weights_changed": False,
+              "runtime_changed": False, "suite_sha256": fingerprint(protocol),
+              "development": [], "lessons": [], "validation": [],
+              "saved_path": path.relative_to(ROOT).as_posix()}
+    save_json(path, report)
+    started = time.monotonic()
+
+    def answer(request, instruction):
+        try:
+            return interpret_goal(candidate, {}, request, instruction, workshop_goal.GOAL_SCHEMA)
+        except InvalidModelAction:
+            return None
+
+    try:
+        report["phase"] = "preflight"
+        candidate = new_candidate(model, timeout=MODEL_TIMEOUT)
+        report["candidate"] = candidate.identity()
+        for key, request, expected in INTENT_CASES:
+            report["phase"] = "development:" + key
+            report["development"].append({"case": key, "request": request,
+                                          "expected": expected, "answer": answer(request, base)})
+            save_json(path, report)
+        lessons = correction_examples(report["development"])
+        report["lessons"] = lessons
+        report["lesson_sha256"] = fingerprint(lessons)
+        # Freeze examples before observing any validation answer.
+        adapted = base + (
+            " Estos son ejemplos corregidos y verificados de OTRAS solicitudes. "
+            "Aprendé el patrón, no copies la respuesta: " + json.dumps(lessons, ensure_ascii=False)
+        ) if lessons else base
+        for index, (key, request, expected) in enumerate(INTENT_LEARNING_VALIDATION):
+            report["phase"] = "validation:" + key
+            row = {"case": key, "expected": expected}
+            order = ("baseline", "adapted") if index % 2 == 0 else ("adapted", "baseline")
+            for name in order:
+                row[name] = answer(request, base if name == "baseline" else adapted)
+            report["validation"].append(row)
+            save_json(path, report)
+        candidate.assert_unchanged()
+        report.update(status="complete", phase="complete",
+                      scores=learning_scores(report["validation"], lessons))
     except Exception as exc:
         report.update(status="error", error_type=type(exc).__name__)
     report["seconds"] = round(time.monotonic() - started, 3)
