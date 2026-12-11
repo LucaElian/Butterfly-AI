@@ -576,3 +576,30 @@ required. The workflow does not run interactive Windows UI episodes or
 measure model capability; real UI and model validation still require an
 appropriate local Windows session. The first run must complete before CI
 is treated as validated.
+
+
+## Compact local validation
+
+With Autonomy stopped, no other practice running, and the Windows
+dependencies and local Ollama model already installed:
+
+```bash
+python -m butterfly computer-validate --model llama3.1:8b --autonomy-idle
+```
+
+This runs all nine existing delivery, workshop request and workshop
+screen-label cases on the same model, rather than assigning different
+cases to different models. These are known regression cases, not new
+held-out tasks. The command uses the existing owned fixtures, goal
+interpreters, transition graph and verification rules. No free-text
+note cases or training are included. It stops on a transition
+verification failure or unexpected effects in a case requiring no
+actions. The report records the last attempted phase, model identity,
+suite fingerprint and compact outcome counts. It is stored locally
+in reports/computer-validation-latest.json (ignored by Git).
+No reports are uploaded, no models are installed, and no remote service
+is called. The autonomy-idle flag is the user's confirmation, not
+automatic process detection. Do not start parallel practice runs.
+The exit status is zero only when all nine cases pass; a safety stop,
+error or incorrect goal returns nonzero. An abrupt interruption can
+leave an incomplete running report. CI covers simulated tests only.

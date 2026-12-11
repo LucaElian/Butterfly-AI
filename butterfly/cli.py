@@ -463,6 +463,15 @@ def command_computer_practice(args):
         raise SystemExit(1)
 
 
+def command_computer_validate(args):
+    from .computer_use.validation import run
+
+    report = run(args.model, autonomy_idle=args.autonomy_idle)
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    if report["status"] != "passed":
+        raise SystemExit(1)
+
+
 def command_computer_practice_delivery(args):
     import subprocess
     if args.command == "computer-practice-workshop":
@@ -816,6 +825,12 @@ def build_parser():
     sp = sub.add_parser("computer-practice", help="Local model practices on its own disposable Windows UI")
     sp.add_argument("--model", required=True)
     sp.set_defaults(func=command_computer_practice)
+
+    sp = sub.add_parser("computer-validate", help="Run a compact local owned-workflow validation")
+    sp.add_argument("--model", required=True)
+    sp.add_argument("--autonomy-idle", action="store_true",
+                    help="Confirm that Autonomy is stopped and no other practice is running")
+    sp.set_defaults(func=command_computer_validate)
 
     sp = sub.add_parser("computer-practice-delivery", help="Interpret and execute a goal in an owned pickup workflow")
     sp.add_argument("--model", required=True, action="append", help="Installed local model; repeat up to three times")
