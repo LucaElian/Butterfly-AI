@@ -53,3 +53,32 @@ fallback to trusting a reported PID or killing processes by name.
 A failure to establish job membership blocks the exercise. This change
 has not been validated on the target Windows host. The older standalone
 selftest is unchanged; use computer-practice for this integration.
+
+
+## Attempt reporting
+
+Run only one practice attempt at a time. The command atomically replaces
+`reports/computer-practice-latest.json` at startup with a unique attempt ID
+and status `running`. A normal final report is published only after the
+model identity check and owned-process and temporary-directory cleanup.
+If an exception occurs, the report records status `error`, the last
+operation phase reached and the exception class, without persisting raw
+exception messages or tracebacks. The original exception still reaches the
+CLI. A successful episode followed by a cleanup failure is not a successful
+attempt (the separate `episode_status` may still say `goal_verified`).
+An abrupt interruption may leave status `running`; it is never proof of
+success. A report write failure can prevent the update; consult the command
+exit status and attempt ID as well. Phase names identify the last operation
+entered, not necessarily the root cause. Only completed episode evidence is
+retained; a mid-episode exception does not reconstruct partial steps.
+
+For local validation with Autonomy idle:
+
+```bash
+python -m pytest tests/test_windows_process.py tests/test_computer_practice.py -q
+python -m butterfly computer-practice --model llama3.1:8b
+```
+
+Check the command exit status and the current attempt report. The Windows
+lifecycle tests and the real UI exercise must run on the target Windows
+machine; simulated reporting tests alone do not validate UI integration.

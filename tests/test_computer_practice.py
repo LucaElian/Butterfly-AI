@@ -114,3 +114,68 @@ def test_unowned_or_invalid_fixture_pid_rejected(pid):
 def test_token_checked_before_process_membership():
     with pytest.raises(RuntimeError, match="token_mismatch"):
         resolve_fixture_pid(valid_state(), "wrong", lambda pid: pytest.fail("Membership should not run"))
+
+
+# Report tests deliberately do not require Windows, a running model or UIA.
+from butterfly.computer_use import practice
+import json
+
+
+def test_run_replaces_stale_report_and_publishes_success_after_return(tmp_path, monkeypatch):
+    monkeypatch.setattr(practice, "ROOT", tmp_path)
+    path = tmp_path / "reports" / "computer-practice-latest.json"
+    path.parent.mkdir()
+    path.write_text('{"status":"goal_verified","attempt_id":"old"}', encoding="utf-8")
+
+    def fake_run(model, report):
+        initial = json.loads(path.read_text(encoding="utf-8"))
+        assert initial["status"] == "running"
+        assert initial["attempt_id"] != "old"
+        report["phase"] = "cleanup"
+        return {"status": "goal_verified", "steps": [], "final_count": 2}
+
+    monkeypatch.setattr(practice, "_run", fake_run)
+    result = practice.run("local-test")
+    assert result["status"] == "goal_verified"
+    assert result["phase"] == "complete"
+    assert json.loads(path.read_text(encoding="utf-8")) == result
+
+
+@pytest.mark.parametrize("phase", ["preflight", "fixture_start", "fixture_identity",
+                                  "observe", "decide", "invoke", "model_identity", "cleanup"])
+def test_run_records_failure_and_preserves_original_exception(tmp_path, monkeypatch, phase):
+    monkeypatch.setattr(practice, "ROOT", tmp_path)
+    failure = RuntimeError("private diagnostic text")
+
+    def fake_run(model, report):
+        report["phase"] = phase
+        if phase == "cleanup":
+            report["episode_status"] = "goal_verified"
+        raise failure
+
+    monkeypatch.setattr(practice, "_run", fake_run)
+    with pytest.raises(RuntimeError) as caught:
+        practice.run("local-test")
+    assert caught.value is failure
+    path = tmp_path / "reports" / "computer-practice-latest.json"
+    raw = path.read_text(encoding="utf-8")
+    report = json.loads(raw)
+    assert report["status"] == "error"
+    assert report["phase"] == phase
+    assert report["error_type"] == "RuntimeError"
+    assert "private diagnostic text" not in raw
+    if phase == "cleanup":
+        assert report["episode_status"] == "goal_verified"
+
+
+def test_run_keeps_interrupted_attempt_non_successful(tmp_path, monkeypatch):
+    monkeypatch.setattr(practice, "ROOT", tmp_path)
+
+    def interrupt(*args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(practice, "_run", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        practice.run("local-test")
+    path = tmp_path / "reports" / "computer-practice-latest.json"
+    assert json.loads(path.read_text(encoding="utf-8"))["status"] == "running"

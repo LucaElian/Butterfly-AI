@@ -228,12 +228,38 @@ def resolve_fixture_pid(state, token, owns_live_pid):
 
 
 def run(model):
+    """Persist the current attempt, and publish success only after cleanup."""
+    path_report = ROOT / "reports" / "computer-practice-latest.json"
+    report = {"schema_version": 1, "advisory_only": True,
+              "environment": "owned_disposable_win32_fixture",
+              "attempt_id": uuid.uuid4().hex, "status": "running",
+              "phase": "preflight", "weights_changed": False,
+              "learning_enabled": False,
+              "saved_path": path_report.relative_to(ROOT).as_posix()}
+    save_json(path_report, report)
+    try:
+        result = _run(model, report)
+    except Exception as exc:
+        # Do not persist exception messages, traceback paths or raw model output.
+        report.update(status="error", error_type=type(exc).__name__)
+        try:
+            save_json(path_report, report)
+        except Exception as write_error:
+            raise exc from write_error
+        raise
+    report.update(result, phase="complete")
+    save_json(path_report, report)
+    return report
+
+
+def _run(model, report):
     if sys.platform != "win32":
         raise RuntimeError("Windows is required for real UI practice")
     from ..learning.teacher import load_teacher_config
     candidate = LocalChatCandidate(model, load_teacher_config()["ollama"]["base_url"])
     target = 2 + secrets.randbelow(4)
     token = uuid.uuid4().hex
+    report.update(target=target, candidate=candidate.identity(), phase="fixture_start")
     with tempfile.TemporaryDirectory(prefix="butterfly-practice-") as folder:
         path = Path(folder) / "state.json"
         cmd = [sys.executable, "-m", "butterfly.computer_use.practice"]
@@ -243,6 +269,7 @@ def run(model):
                 if proc.poll() is not None or time.monotonic() >= deadline:
                     raise RuntimeError("Practice fixture did not start")
                 time.sleep(0.05)
+            report["phase"] = "fixture_identity"
             initial = read_state(path)
             pid = resolve_fixture_pid(initial, token, proc.owns_live_pid)
             import win32gui as g
@@ -251,6 +278,7 @@ def run(model):
             validate_fixture_state(initial, token, pid, hwnd, g, p)
             if initial["count"] != 0:
                 raise RuntimeError("Fixture initial counter is not zero")
+            report.update(launcher_pid=proc.pid, fixture_pid=pid, fixture_in_owned_job=True)
 
             def child(*args):
                 if not proc.owns_live_pid(pid):
@@ -266,17 +294,27 @@ def run(model):
                     raise RuntimeError("Practice UI operation failed: " + raw[-1500:])
                 return json.loads(raw)
 
-            result = execute_episode(lambda: child(), lambda obs, goal: choose(candidate, obs, goal),
-                                     lambda selected, count, goal: child(selected, count, goal), target)
+            def observe():
+                report["phase"] = "observe"
+                return child()
+
+            def decide(obs, goal):
+                report["phase"] = "decide"
+                return choose(candidate, obs, goal)
+
+            def invoke(selected, count, goal):
+                report["phase"] = "invoke"
+                return child(selected, count, goal)
+
+            result = execute_episode(observe, decide, invoke, target)
+            report["episode_status"] = result["status"]
+            report["steps"] = result["steps"]
+            if "final_count" in result:
+                report["final_count"] = result["final_count"]
+            report["phase"] = "model_identity"
             candidate.assert_unchanged()
-            report = {"schema_version": 1, "advisory_only": True, "environment": "owned_disposable_win32_fixture",
-                      "target": target, "candidate": candidate.identity(), "weights_changed": False,
-                      "learning_enabled": False, "launcher_pid": proc.pid, "fixture_pid": pid,
-                      "fixture_in_owned_job": True, **result}
-            path_report = ROOT / "reports" / "computer-practice-latest.json"
-            report["saved_path"] = path_report.relative_to(ROOT).as_posix()
-            save_json(path_report, report)
-            return report
+            report["phase"] = "cleanup"
+    return result
 
 
 if __name__ == "__main__":
