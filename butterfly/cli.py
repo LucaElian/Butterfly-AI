@@ -29,11 +29,17 @@ def command_chat(args):
 
     workspace = Path(args.workspace).resolve(strict=False) if args.workspace else Path.cwd().resolve(strict=False)
     try:
-        if args.vnext_model:
+        if args.vnext_model or args.vnext_lora_model_dir:
             if args.brain is not None or args.brain_model is not None:
-                raise ValueError("--vnext-model cannot be combined with --brain or --brain-model")
-            from .vnext_chat import OllamaChatBackend
-            native = OllamaChatBackend.from_config(args.vnext_model)
+                raise ValueError("Experimental native chat cannot be combined with --brain or --brain-model")
+            if args.vnext_lora_model_dir:
+                if not args.autonomy_idle:
+                    raise ValueError("Stop Autonomy and practice before passing --autonomy-idle")
+                from .vnext_chat import LocalLoraChatBackend
+                native = LocalLoraChatBackend.from_pilot(args.vnext_lora_model_dir)
+            else:
+                from .vnext_chat import OllamaChatBackend
+                native = OllamaChatBackend.from_config(args.vnext_model)
             runtime = ButterflyRuntime(native_chat_backend=native, workspace_root=workspace)
             print("Experimental native chat:", native.model_metadata()["model_version"])
             print("Inference only; existing action confirmation rules remain in force.")
@@ -63,7 +69,7 @@ def command_chat(args):
                 repetition_penalty=args.repetition_penalty,
             )
         except (RuntimeError, OSError, ValueError) as exc:
-            if not args.vnext_model:
+            if not (args.vnext_model or args.vnext_lora_model_dir):
                 raise
             print(f"Experimental chat blocked: {exc}", file=sys.stderr)
             continue
@@ -696,7 +702,12 @@ def build_parser():
     sp.add_argument("--brain", default=None, help="Brain backend id. Defaults to legacy17m.")
     sp.add_argument("--brain-model", default=None, help="Brain model ref for the selected backend. Defaults to active.")
     sp.add_argument("--workspace", default=None, help="Workspace root for local file/tool references. Defaults to the current directory.")
-    sp.add_argument("--vnext-model", default=None, help="Explicit experimental local Ollama chat model; no legacy checkpoint training")
+    native_model = sp.add_mutually_exclusive_group()
+    native_model.add_argument("--vnext-model", default=None, help="Explicit experimental local Ollama chat model; no legacy checkpoint training")
+    native_model.add_argument("--vnext-lora-model-dir", default=None,
+                              help="Local Qwen base plus accepted experimental pilot adapter")
+    sp.add_argument("--autonomy-idle", action="store_true",
+                    help="Confirm no other training or practice process is running")
     sp.add_argument("--show-route", action="store_true", help="Print actual runtime route and decision reason")
     sp.set_defaults(func=command_chat)
 

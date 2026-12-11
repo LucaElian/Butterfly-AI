@@ -73,3 +73,109 @@ class OllamaChatBackend:
         return {"answer": message["content"].strip(), "done_reason": data["done_reason"],
                 "prompt_tokens": data.get("prompt_eval_count"),
                 "output_tokens": data.get("eval_count")}
+
+
+class LocalLoraChatBackend:
+    """Opt-in inference using the locally accepted dialogue pilot adapter.
+
+    The unified runtime still owns routing, tools and confirmations.
+    This backend only produces text; it cannot dispatch actions.
+    """
+    CONTEXT_LIMIT = 1024
+
+    def __init__(self, model, tokenizer, metadata):
+        self.model = model
+        self.tokenizer = tokenizer
+        self.metadata = dict(metadata)
+
+    @classmethod
+    def from_pilot(cls, model_dir):
+        import json
+        from pathlib import Path
+
+        import psutil
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+        from peft import PeftModel
+
+        from .config import ROOT
+        from .learning.vnext_train_smoke import hash_file, validate_pilot_source
+
+        model_dir = Path(model_dir).resolve()
+        if psutil.virtual_memory().available < 6 * 2**30:
+            raise RuntimeError("At least 6 GiB available RAM required for experimental CPU chat")
+        source = json.loads((ROOT / "reports" / "vnext-train-pilot-latest.json").read_text(encoding="utf-8"))
+        digest = hash_file(model_dir / "model.safetensors")
+        adapter, _, _ = validate_pilot_source(source, ROOT, digest)
+        torch.set_num_threads(min(4, max(1, psutil.cpu_count(logical=True) or 1)))
+        tokenizer = AutoTokenizer.from_pretrained(model_dir, local_files_only=True, trust_remote_code=False)
+        base = AutoModelForCausalLM.from_pretrained(model_dir, local_files_only=True,
+                                                   trust_remote_code=False, use_safetensors=True,
+                                                   dtype=torch.float32)
+        if sum(p.numel() for p in base.parameters()) != source["base_parameters"]:
+            raise ValueError("Base parameter count mismatch")
+        model = PeftModel.from_pretrained(base, adapter, is_trainable=False,
+                                          local_files_only=True)
+        model.requires_grad_(False)
+        model.eval()
+        if hash_file(model_dir / "model.safetensors") != digest or hash_file(
+                adapter / "adapter_model.safetensors") != source["adapter_sha256"]:
+            raise RuntimeError("Experimental model files changed during load")
+        return cls(model, tokenizer, {
+            "backend_id": "vnext_lora_chat_experimental", "model_version": "Qwen2.5-0.5B + pilot LoRA",
+            "base_sha256": digest, "adapter_sha256": source["adapter_sha256"],
+            "source_attempt_id": source["attempt_id"], "supports_training": False,
+            "supports_generation": True, "registry_managed": False,
+            "context_limit_requested": cls.CONTEXT_LIMIT, "device": "cpu",
+        })
+
+    def model_metadata(self):
+        return dict(self.metadata)
+
+    def chat(self, prompt, history, *, max_new_tokens, temperature, top_k,
+             repetition_penalty, min_new_tokens):
+        import copy
+        import torch
+
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("Chat prompt must be nonblank text")
+        if (type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 256
+                or type(top_k) is not int or not 1 <= top_k <= 100
+                or not math.isfinite(temperature) or not 0 <= temperature <= 2
+                or not math.isfinite(repetition_penalty) or not 1 <= repetition_penalty <= 2
+                or min_new_tokens != 1):
+            raise ValueError("Unsupported experimental CPU chat settings")
+        messages = [{"role": "system", "content": SYSTEM}]
+        for user, answer in history[-4:]:
+            if not isinstance(user, str) or not isinstance(answer, str):
+                raise ValueError("History must contain text pairs")
+            messages.extend([{"role": "user", "content": user},
+                             {"role": "assistant", "content": answer}])
+        messages.append({"role": "user", "content": prompt})
+        if sum(len(item["content"]) for item in messages) > 8192:
+            raise ValueError("Experimental chat input too long; start a new chat")
+        ids = self.tokenizer.apply_chat_template(messages, tokenize=True,
+                                                 add_generation_prompt=True, return_dict=False)
+        if not isinstance(ids, list) or not ids or len(ids) + max_new_tokens > self.CONTEXT_LIMIT:
+            raise ValueError("Experimental chat input exceeds token budget; start a new chat")
+        config = copy.deepcopy(self.model.generation_config)
+        config.do_sample = temperature > 0
+        config.temperature = temperature if temperature > 0 else 1.0
+        config.top_k = top_k if temperature > 0 else 50
+        config.top_p = 1.0
+        config.repetition_penalty = repetition_penalty
+        config.max_new_tokens = max_new_tokens
+        config.pad_token_id = self.tokenizer.eos_token_id
+        inputs = torch.tensor([ids], dtype=torch.long)
+        with torch.inference_mode():
+            output = self.model.generate(input_ids=inputs, attention_mask=torch.ones_like(inputs),
+                                         generation_config=config, use_cache=True)
+        generated = output[0, len(ids):].tolist()
+        eos = config.eos_token_id
+        eos = [eos] if isinstance(eos, int) else (eos or [])
+        answer = self.tokenizer.decode(generated, skip_special_tokens=True).strip()
+        if not answer:
+            raise RuntimeError("Experimental model produced an empty answer")
+        return {"answer": answer,
+                "done_reason": "stop" if generated and generated[-1] in eos else "length",
+                "prompt_tokens": len(ids), "output_tokens": len(generated)}

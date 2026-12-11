@@ -92,3 +92,30 @@ can build on each other within the invocation, not yet across future
 invocations. The existing curriculum is still limited to the dialogue
 families tested; a ceiling should trigger broader verified curriculum
 development rather than repeated optimization of these cases.
+
+
+## Using the trained adapter in the existing chat
+
+Continuation attempt b513c8c0148a40b88f5bc379b10dedcc retained 9/9,
+diagnosed 20/24 with four failures, and stopped without training because
+the fresh nine-case validation had no headroom. The pilot remains the
+source adapter. These results indicate the need for broader independent
+evaluation rather than repeatedly resampling the same exam.
+
+With other practice/training stopped, the optional CPU inference backend
+loads the local accepted pilot, verifies source evidence and hashes,
+and uses the existing ButterflyRuntime and native chat protocol:
+
+```bash
+.venv/lora/Scripts/python.exe -m pip install beautifulsoup4 &&
+.venv/lora/Scripts/python.exe -m butterfly chat --vnext-lora-model-dir .venv/lora-model --autonomy-idle --show-route --temperature 0
+```
+
+No registry, default brain, action router, permissions or confirmation
+policy is changed. The experimental backend generates text only; existing
+runtime tools are still available subject to existing controls. It uses
+a 1024-token combined context and at most 256 generated tokens. The
+normal chat prompt and decoding differ from the pilot exam; actual chat
+quality remains unverified. No automatic training from chat and no
+promotion. The option loads the original pilot only; continuous adapter
+selection and broader curriculum integration remain future work.

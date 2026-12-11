@@ -117,3 +117,41 @@ def test_native_keeps_unsupported_action_guard(monkeypatch):
     result = ButterflyRuntime(native_chat_backend=OllamaChatBackend(candidate)).respond("manda un mail")
     assert result.route != "neural"
     assert not candidate.calls
+
+
+def test_lora_backend_uses_only_text_generation_and_respects_budget():
+    import torch
+    from types import SimpleNamespace
+    from butterfly.vnext_chat import LocalLoraChatBackend
+
+    class Tokenizer:
+        eos_token_id = 9
+        def apply_chat_template(self, messages, **kwargs):
+            assert messages[-1]["role"] == "user"
+            return [1, 2]
+        def decode(self, tokens, **kwargs):
+            assert tokens == [3, 9]
+            return "Respuesta"
+
+    class Model:
+        generation_config = SimpleNamespace(eos_token_id=9)
+        def generate(self, **kwargs):
+            assert kwargs["input_ids"].tolist() == [[1, 2]]
+            assert kwargs["generation_config"].do_sample is False
+            assert not torch.is_grad_enabled()
+            return torch.tensor([[1, 2, 3, 9]])
+
+    backend = LocalLoraChatBackend(Model(), Tokenizer(), {"registry_managed": False})
+    assert generate(backend)["answer"] == "Respuesta"
+    assert generate(backend)["done_reason"] == "stop"
+    with pytest.raises(ValueError, match="too long"):
+        generate(backend, "x" * 9000)
+
+
+def test_lora_backend_uses_existing_runtime_guard():
+    from butterfly.vnext_chat import LocalLoraChatBackend
+
+    backend = LocalLoraChatBackend(None, None, {"registry_managed": False})
+    runtime = ButterflyRuntime(native_chat_backend=backend)
+    assert runtime.respond("manda un mail").route != "neural"
+    assert "4" in runtime.respond("2 + 2").answer
