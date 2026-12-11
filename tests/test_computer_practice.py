@@ -1,4 +1,9 @@
-from butterfly.computer_use.practice import execute_episode
+import pytest
+
+from butterfly.computer_use.practice import (
+    PREFIX, allowed_transition, choose, execute_episode, resolve_fixture_pid,
+    validate_fixture_state,
+)
 
 
 def environment():
@@ -40,10 +45,6 @@ def test_failed_verification_stops():
     assert len(result["steps"]) == 1
 
 
-import pytest
-from butterfly.computer_use.practice import validate_fixture_state, PREFIX
-
-
 class FakeGui:
     def IsWindow(self, hwnd):
         return hwnd == 42
@@ -70,7 +71,9 @@ def test_fixture_accepts_win32_case_insensitive_class_only():
 @pytest.mark.parametrize("field,value,reason", [
     ("token", "other", "token_mismatch"),
     ("pid", 8, "state_pid_mismatch"),
+    ("pid", 7.0, "state_pid_mismatch"),
     ("hwnd", 43, "state_hwnd_mismatch"),
+    ("hwnd", 42.0, "state_hwnd_mismatch"),
     ("activated", True, "activation_detected"),
     ("activated", None, "activation_detected"),
     ("count", 6, "invalid_counter"),
@@ -96,9 +99,6 @@ def test_fixture_window_pid_mismatch_rejected():
         validate_fixture_state(valid_state(), "token", 7, 42, FakeGui(), process)
 
 
-from butterfly.computer_use.practice import resolve_fixture_pid
-
-
 def test_fixture_pid_can_be_verified_job_descendant_not_launcher():
     assert resolve_fixture_pid(valid_state(), "token", lambda pid: pid == 7) == 7
 
@@ -114,3 +114,25 @@ def test_unowned_or_invalid_fixture_pid_rejected(pid):
 def test_token_checked_before_process_membership():
     with pytest.raises(RuntimeError, match="token_mismatch"):
         resolve_fixture_pid(valid_state(), "wrong", lambda pid: pytest.fail("Membership should not run"))
+
+
+@pytest.mark.parametrize("action,count,target", [
+    (1002, 2, 3), (1001, -1, 3), (1001, False, 3), (1002, 0, 6), (999, 0, 3),
+])
+def test_fixture_command_rejects_invalid_transition(action, count, target):
+    assert not allowed_transition(action, count, target)
+
+
+def test_fixture_command_allows_exact_goal():
+    assert allowed_transition(1002, 3, 5)
+
+
+def test_missing_model_content_is_reported_as_invalid_response():
+    class Candidate:
+        model = "local:latest"
+
+        def _request(self, path, body):
+            return {"model": self.model, "done": True, "done_reason": "stop", "message": {}}
+
+    with pytest.raises(RuntimeError, match="Invalid model action response"):
+        choose(Candidate(), {"controls": [{"id": 1001}]}, 2)

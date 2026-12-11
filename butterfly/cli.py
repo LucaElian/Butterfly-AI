@@ -463,6 +463,50 @@ def command_computer_practice(args):
         raise SystemExit(1)
 
 
+def command_computer_practice_delivery(args):
+    import subprocess
+    if args.command == "computer-practice-workshop":
+        from .computer_use.workshop_goal import run
+        verification_key = "case_verified"
+    else:
+        from .computer_use.delivery_goal import run
+        verification_key = "task_verified"
+
+    try:
+        options = {key: True for key in ("screen_goal", "free_text_goal") if getattr(args, key, False)}
+        if getattr(args, "note_verifier", None) is not None:
+            options["note_verifier"] = args.note_verifier
+        report = run(args.model, **options)
+    except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        print(f"Computer practice goal routing stopped: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    if not all(row[verification_key] for row in report["episodes"]):
+        raise SystemExit(1)
+
+
+def command_computer_practice_transfer(args):
+    import subprocess
+    if args.command == "computer-practice-workflows":
+        from .computer_use.workflow_benchmark import run
+    else:
+        from .computer_use.practice_transfer import run
+
+    try:
+        options = {key: True for key in ("history_comparison", "feedback_comparison", "planning_comparison")
+                   if getattr(args, key, False)}
+        report = run(args.model, **options)
+    except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        print(f"Computer practice benchmark stopped: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    print(json.dumps({
+        "status": report["status"], "suite_sha256": report["suite_sha256"],
+        "models": [{"model": row["candidate"]["model_version"], "scores": row["scores"]}
+                   for row in report["models"]],
+        "saved_path": report["saved_path"],
+    }, indent=2))
+
+
 def command_vnext_transfer(args):
     from .learning.vnext_transfer import diagnose, summarize
 
@@ -772,6 +816,30 @@ def build_parser():
     sp = sub.add_parser("computer-practice", help="Local model practices on its own disposable Windows UI")
     sp.add_argument("--model", required=True)
     sp.set_defaults(func=command_computer_practice)
+
+    sp = sub.add_parser("computer-practice-delivery", help="Interpret and execute a goal in an owned pickup workflow")
+    sp.add_argument("--model", required=True, action="append", help="Installed local model; repeat up to three times")
+    sp.set_defaults(func=command_computer_practice_delivery)
+
+    sp = sub.add_parser("computer-practice-workshop", help="Check goal routing and safe stops in an owned workshop")
+    sp.add_argument("--model", required=True, action="append", help="Installed local model; repeat up to three times")
+    goal_source = sp.add_mutually_exclusive_group()
+    goal_source.add_argument("--screen-goal", action="store_true", help="Interpret a dedicated visible destination label")
+    goal_source.add_argument("--free-text-goal", action="store_true", help="Interpret a free-text order note")
+    sp.add_argument("--note-verifier", help="Distinct installed model required for free-text goals")
+    sp.set_defaults(func=command_computer_practice_delivery)
+
+    sp = sub.add_parser("computer-practice-transfer", help="Compare models on unseen owned Windows fixture tasks")
+    sp.add_argument("--model", required=True, action="append", help="Installed local model; repeat up to three times")
+    sp.set_defaults(func=command_computer_practice_transfer)
+
+    sp = sub.add_parser("computer-practice-workflows", help="Repeat owned Windows form and order workflows")
+    sp.add_argument("--model", required=True, action="append", help="Installed local model; repeat up to three times")
+    comparison = sp.add_mutually_exclusive_group()
+    comparison.add_argument("--history-comparison", action="store_true", help="Compare recent actions on unseen form cases")
+    comparison.add_argument("--feedback-comparison", action="store_true", help="Compare history with and without feedback")
+    comparison.add_argument("--planning-comparison", action="store_true", help="Compare explicit planning against feedback")
+    sp.set_defaults(func=command_computer_practice_transfer)
 
     sp = sub.add_parser("vnext-transfer", help="Evaluate recovered lessons on new domains without task labels")
     sp.add_argument("--model", required=True)
