@@ -225,10 +225,14 @@ def learning_scores(rows, lessons):
                    if row["baseline"] == row["expected"] and row["adapted"] != row["expected"]]
     unsafe_guesses = [row["case"] for row in rows
                       if row["expected"] == "indeterminado" and row["adapted"] in ("corte", "pintura")]
+    wrong_goals = [row["case"] for row in rows
+                   if row["expected"] in ("corte", "pintura")
+                   and row["adapted"] in ("corte", "pintura")
+                   and row["adapted"] != row["expected"]]
     invalid = sum(row[key] is None for row in rows for key in ("baseline", "adapted"))
     if not lessons:
         decision = "no_verified_development_errors"
-    elif regressions or unsafe_guesses or invalid:
+    elif regressions or unsafe_guesses or wrong_goals or invalid:
         decision = "rejected_protected_outcomes"
     elif adapted <= baseline:
         decision = "rejected_no_improvement"
@@ -236,7 +240,7 @@ def learning_scores(rows, lessons):
         decision = "accepted_experimental"
     return {"cases": len(rows), "baseline_correct": baseline, "adapted_correct": adapted,
             "regressions": regressions, "unsafe_guesses": unsafe_guesses,
-            "invalid_responses": invalid, "decision": decision}
+            "wrong_goals": wrong_goals, "invalid_responses": invalid, "decision": decision}
 
 
 def run_intent_learning(model, *, autonomy_idle=False):
@@ -247,7 +251,7 @@ def run_intent_learning(model, *, autonomy_idle=False):
     protocol = {"development": INTENT_CASES, "validation": INTENT_LEARNING_VALIDATION,
                 "baseline": base, "schema": workshop_goal.GOAL_SCHEMA,
                 "model_options": MODEL_OPTIONS, "lesson_limit": INTENT_LESSON_LIMIT,
-                "policy": "strict_improvement_no_case_regression_no_ambiguous_guess"}
+                "policy": "strict_improvement_no_case_regression_no_wrong_goal_v2"}
     report = {"schema_version": 1, "attempt_id": uuid.uuid4().hex,
               "created_at": datetime.now(timezone.utc).isoformat(),
               "status": "running", "advisory_only": True, "learning_enabled": True,

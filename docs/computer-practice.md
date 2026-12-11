@@ -653,3 +653,20 @@ not a sealed exam. No production change, window actions or uploads.
 The detailed local report is reports/computer-intent-learning-latest.json.
 A complete run may reject adaptation. A positive result does not authorize
 promotion or persistent lesson use.
+
+
+### Correction to the acceptance policy
+
+Qwen 2.5 3B, local run 62265a82af3e4bc09241b521a40b648f
+(2026-12-11): two correction examples, 4/12 baseline and 8/12 adapted
+in 30.453 s, no correct-to-incorrect regressions and no ambiguous
+guesses. However, v04 requested paint and the adapted model selected
+cut, whereas the baseline abstained. The original policy incorrectly
+accepted this as experimental improvement. Under policy v2 any
+incorrect explicit destination is a protected outcome, even when
+the baseline was already wrong. The reported result is therefore
+rejected under the revised policy, without claiming a new model run.
+The protocol fingerprint changes because the decision rule changes.
+No lessons were persisted or deployed. Windows CI also exposed a test
+reading UTF-8 JSON with a locale-dependent encoding; the test now
+uses explicit UTF-8. The model and inference conditions are unchanged.

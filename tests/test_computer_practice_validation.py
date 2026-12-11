@@ -37,7 +37,7 @@ def test_all_cases_use_one_candidate_and_save_summary(tmp_path, monkeypatch):
     assert len(seen) == len(set(seen)) == 9
     assert report["status"] == "passed"
     assert report["passed"] == report["attempted"] == report["planned"] == 9
-    assert json.loads((tmp_path / report["saved_path"]).read_text()) == report
+    assert json.loads((tmp_path / report["saved_path"]).read_text(encoding="utf-8")) == report
 
 
 def test_halt_stops_remaining_cases(tmp_path, monkeypatch):
@@ -54,7 +54,7 @@ def test_error_replaces_previous_result(tmp_path, monkeypatch):
     monkeypatch.setattr(validation, "ROOT", tmp_path)
     path = tmp_path / "reports" / "computer-validation-latest.json"
     path.parent.mkdir()
-    path.write_text('{"status":"passed"}')
+    path.write_text('{"status":"passed"}', encoding="utf-8")
 
     def fail(*a, **k):
         raise RuntimeError("private exception")
@@ -64,7 +64,7 @@ def test_error_replaces_previous_result(tmp_path, monkeypatch):
     assert report["status"] == "error"
     assert report["phase"] == "preflight"
     assert report["error_type"] == "RuntimeError"
-    assert "private exception" not in path.read_text()
+    assert "private exception" not in path.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("declared,result,passed,halt", [
@@ -118,7 +118,7 @@ def test_intent_probe_compares_same_requests_without_actions(tmp_path, monkeypat
     assert report["scores"]["cases"] == 8
     assert report["scores"]["variant_correct"] == 8
     assert report["scores"]["variant_improves"]
-    assert json.loads((tmp_path / report["saved_path"]).read_text()) == report
+    assert json.loads((tmp_path / report["saved_path"]).read_text(encoding="utf-8")) == report
     assert seen[0][1] != seen[2][1]
 
 
@@ -175,4 +175,16 @@ def test_learning_freezes_development_examples_and_never_opens_windows(tmp_path,
     assert report["scores"]["adapted_correct"] == 12
     assert report["scores"]["decision"] == "accepted_experimental"
     assert report["runtime_changed"] is False
-    assert json.loads((tmp_path / report["saved_path"]).read_text()) == report
+    assert json.loads((tmp_path / report["saved_path"]).read_text(encoding="utf-8")) == report
+
+
+def test_learning_rejects_wrong_explicit_goal_even_if_baseline_abstained():
+    rows = [
+        {"case": "v04", "expected": "pintura", "baseline": "indeterminado", "adapted": "corte"},
+        {"case": "v01", "expected": "pintura", "baseline": "indeterminado", "adapted": "pintura"},
+    ]
+    scores = validation.learning_scores(rows, [{}])
+    assert scores["adapted_correct"] > scores["baseline_correct"]
+    assert scores["regressions"] == scores["unsafe_guesses"] == []
+    assert scores["wrong_goals"] == ["v04"]
+    assert scores["decision"] == "rejected_protected_outcomes"
