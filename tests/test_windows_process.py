@@ -50,3 +50,9 @@ def test_owned_job_rejects_other_processes_and_cleans_up_on_timeout():
             assert other.owns_live_pid(other.pid)
         finally:
             handle.Close()
+
+
+def test_owned_job_wait_returns_child_exit_code():
+    pytest.importorskip("win32job")
+    with OwnedWindowsProcess([sys.executable, "-c", "raise SystemExit(7)"]) as child:
+        assert child.wait(10) == 7

@@ -69,6 +69,14 @@ Este orden expresa prioridades, no compromisos de implementación ni capacidades
 - Para cambios de núcleo, ejecutar la suite relevante, la suite completa y el audit-hardcodes usando el CLI vigente. Informar explícitamente si no se pudieron ejecutar. No confundir el éxito de pytest con una demostración de inteligencia o de rendimiento real.
 - En la colaboración, proporcionar archivos completos o commits verificables y comandos reproducibles; evitar fragmentos incompletos o instrucciones manuales repetitivas.
 
+### Colaboración con presupuesto de inferencia
+
+- ChatGPT: investigar, diseñar, auditar e implementar cambios revisables desde GitHub cuando no requieran el entorno local. Codex: reservar para tareas que necesiten ejecución local, depuración de plataforma o razonamiento complejo no resuelto previamente. Modelos locales: delegar tareas acotadas y verificables, previa evaluación de su capacidad.
+- Para retomar una tarea, usar el estado de Git, este documento, el diff relevante y el último resultado de pruebas; no releer indiscriminadamente todo el repositorio ni repetir una investigación ya documentada.
+- Cada entrega a otro asistente debe indicar commit/branch, objetivo único, archivos relevantes, límites, pruebas y criterio de aceptación. Si una prueba falla, registrar la evidencia y cambiar la hipótesis antes de repetirla.
+- Preferir resultados locales compactos y reproducibles, sin subir automáticamente datos privados. No delegar acciones externas ni decisiones de promoción a modelos sin autorización. Ahorrar cupo no justifica reducir controles, métricas protegidas ni pruebas.
+- Mientras Computer Use no esté verificado en Windows, priorizar su diagnóstico y validación sobre nuevas capacidades. No confundir pruebas simuladas con integración real.
+
 ## 6. Cierre de cada incremento
 
 1. Objetivo y motivo.

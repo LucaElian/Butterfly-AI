@@ -359,28 +359,79 @@ def owned_fixture(module, task_data, validate):
             yield initial, child, proc.pid
 
 
-def run_episode(candidate, task):
+def run_episode(candidate, task, *, diagnostic=None):
+    def phase(name):
+        if diagnostic is not None:
+            diagnostic["phase"] = name
+
+    phase("fixture_start")
     with owned_fixture("butterfly.computer_use.practice", json.dumps(asdict(task)),
                        validate_fixture_state) as (initial, child, launcher_pid):
+        phase("fixture_identity")
         if initial["count"] != task.initial:
             raise RuntimeError("Incorrect initial fixture counter")
-        result = execute_episode(lambda: child(), lambda obs, goal: choose(candidate, obs, goal),
-                                 lambda selected, count, goal: child(selected, count), task.target,
-                                 buttons=task.buttons())
+        if diagnostic is not None:
+            diagnostic.update(launcher_pid=launcher_pid, fixture_pid=initial["pid"],
+                              fixture_in_owned_job=True)
+
+        def observe():
+            phase("observe")
+            return child()
+
+        def decide(obs, goal):
+            phase("decide")
+            return choose(candidate, obs, goal)
+
+        def invoke(selected, count, goal):
+            phase("invoke")
+            return child(selected, count)
+
+        result = execute_episode(observe, decide, invoke, task.target, buttons=task.buttons())
+        if diagnostic is not None:
+            diagnostic["episode_status"] = result["status"]
+            diagnostic["steps"] = result["steps"]
+            if "final_count" in result:
+                diagnostic["final_count"] = result["final_count"]
+        phase("model_identity")
         candidate.assert_unchanged()
         report = {"schema_version": 1, "advisory_only": True, "environment": "owned_disposable_win32_fixture",
                   "target": task.target, "candidate": candidate.identity(), "weights_changed": False,
                   "learning_enabled": False, "launcher_pid": launcher_pid, "fixture_pid": initial["pid"],
                   "fixture_in_owned_job": True, **result}
+        phase("cleanup")
     return report
 
 
 def run(model):
-    report = run_episode(new_candidate(model), PracticeTask(2 + secrets.randbelow(4)))
+    """Persist the current attempt, and publish success only after cleanup."""
     path_report = ROOT / "reports" / "computer-practice-latest.json"
-    report["saved_path"] = path_report.relative_to(ROOT).as_posix()
+    report = {"schema_version": 1, "advisory_only": True,
+              "environment": "owned_disposable_win32_fixture",
+              "attempt_id": uuid.uuid4().hex, "status": "running",
+              "phase": "preflight", "weights_changed": False,
+              "learning_enabled": False,
+              "saved_path": path_report.relative_to(ROOT).as_posix()}
+    save_json(path_report, report)
+    try:
+        result = _run(model, report)
+    except Exception as exc:
+        # Do not persist exception messages, traceback paths or raw model output.
+        report.update(status="error", error_type=type(exc).__name__)
+        try:
+            save_json(path_report, report)
+        except Exception as write_error:
+            raise exc from write_error
+        raise
+    report.update(result, phase="complete")
     save_json(path_report, report)
     return report
+
+
+def _run(model, report):
+    candidate = new_candidate(model)
+    task = PracticeTask(2 + secrets.randbelow(4))
+    report.update(candidate=candidate.identity(), target=task.target)
+    return run_episode(candidate, task, diagnostic=report)
 
 
 if __name__ == "__main__":

@@ -136,3 +136,98 @@ def test_missing_model_content_is_reported_as_invalid_response():
 
     with pytest.raises(RuntimeError, match="Invalid model action response"):
         choose(Candidate(), {"controls": [{"id": 1001}]}, 2)
+
+
+# Report tests deliberately do not require Windows, a running model or UIA.
+from butterfly.computer_use import practice
+import json
+
+
+def test_run_replaces_stale_report_and_publishes_success_after_return(tmp_path, monkeypatch):
+    monkeypatch.setattr(practice, "ROOT", tmp_path)
+    path = tmp_path / "reports" / "computer-practice-latest.json"
+    path.parent.mkdir()
+    path.write_text('{"status":"goal_verified","attempt_id":"old"}', encoding="utf-8")
+
+    def fake_run(model, report):
+        initial = json.loads(path.read_text(encoding="utf-8"))
+        assert initial["status"] == "running"
+        assert initial["attempt_id"] != "old"
+        report["phase"] = "cleanup"
+        return {"status": "goal_verified", "steps": [], "final_count": 2}
+
+    monkeypatch.setattr(practice, "_run", fake_run)
+    result = practice.run("local-test")
+    assert result["status"] == "goal_verified"
+    assert result["phase"] == "complete"
+    assert json.loads(path.read_text(encoding="utf-8")) == result
+
+
+@pytest.mark.parametrize("phase", ["preflight", "fixture_start", "fixture_identity",
+                                  "observe", "decide", "invoke", "model_identity", "cleanup"])
+def test_run_records_failure_and_preserves_original_exception(tmp_path, monkeypatch, phase):
+    monkeypatch.setattr(practice, "ROOT", tmp_path)
+    failure = RuntimeError("private diagnostic text")
+
+    def fake_run(model, report):
+        report["phase"] = phase
+        if phase == "cleanup":
+            report["episode_status"] = "goal_verified"
+        raise failure
+
+    monkeypatch.setattr(practice, "_run", fake_run)
+    with pytest.raises(RuntimeError) as caught:
+        practice.run("local-test")
+    assert caught.value is failure
+    path = tmp_path / "reports" / "computer-practice-latest.json"
+    raw = path.read_text(encoding="utf-8")
+    report = json.loads(raw)
+    assert report["status"] == "error"
+    assert report["phase"] == phase
+    assert report["error_type"] == "RuntimeError"
+    assert "private diagnostic text" not in raw
+    if phase == "cleanup":
+        assert report["episode_status"] == "goal_verified"
+
+
+def test_run_keeps_interrupted_attempt_non_successful(tmp_path, monkeypatch):
+    monkeypatch.setattr(practice, "ROOT", tmp_path)
+
+    def interrupt(*args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(practice, "_run", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        practice.run("local-test")
+    path = tmp_path / "reports" / "computer-practice-latest.json"
+    assert json.loads(path.read_text(encoding="utf-8"))["status"] == "running"
+
+
+def test_real_episode_wrapper_records_cleanup_failure(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    monkeypatch.setattr(practice, "ROOT", tmp_path)
+
+    class Candidate:
+        def identity(self):
+            return {"model_version": "test"}
+
+        def assert_unchanged(self):
+            pass
+
+    @contextmanager
+    def fixture(*args):
+        yield {"count": 0, "pid": 7}, lambda *args: None, 7
+        raise RuntimeError("cleanup failure")
+
+    monkeypatch.setattr(practice, "new_candidate", lambda model: Candidate())
+    monkeypatch.setattr(practice, "owned_fixture", fixture)
+    monkeypatch.setattr(practice, "execute_episode",
+                        lambda *a, **kw: {"status": "goal_verified", "steps": [], "final_count": 2})
+    with pytest.raises(RuntimeError, match="cleanup failure"):
+        practice.run("test")
+    report = json.loads((tmp_path / "reports" / "computer-practice-latest.json").read_text(encoding="utf-8"))
+    assert report["status"] == "error"
+    assert report["phase"] == "cleanup"
+    assert report["episode_status"] == "goal_verified"
+    assert report["fixture_in_owned_job"] is True
