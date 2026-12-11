@@ -61,3 +61,34 @@ of score, never promoted; the source model file is hashed before/after.
 The report preserves the seed, fingerprints, scores and rows locally.
 A Ctrl+C stops the pilot without changing the registered brain. No new
 packages or downloads. The original two-step smoke mode remains available.
+
+
+## Bounded continuation of the accepted pilot
+
+Local attempt 869fc09f6db64da9ab6766b231642761 completed in 114.402 s:
+3/9 -> 9/9, reference 3/3 -> 3/3, correction 0/3 -> 3/3, ordered
+format 0/3 -> 3/3, no case regressions. This is evidence for new
+instances of the same generated templates, not broad capability.
+
+```bash
+.venv/lora/Scripts/python.exe -m butterfly vnext-train-smoke --model-dir .venv/lora-model --autonomy-idle --continue-pilot
+```
+
+Loads the accepted pilot report and adapter, verifies the base and adapter
+hashes, reconstructs the original exam and recalculates its recorded
+acceptance. Rechecks retention by generation before further updates.
+At most two learning cycles: diagnose 24 fresh development cases,
+choose failures and at most one correct rehearsal per family, freeze
+training data, compare against nine fresh validation cases and the
+original nine-case retention canary. No training if development is
+mastered or validation has no headroom. If candidate improvement fails
+or any protected canary case regresses, restore adapter tensors and
+stop. A newly accepted adapter is saved separately under
+training_state/vnext-continuation/<attempt>. The original report and
+adapter remain untouched. A new report records decisions at
+reports/vnext-train-continuation-latest.json. No registered brain change.
+This command starts from the original pilot each invocation; two cycles
+can build on each other within the invocation, not yet across future
+invocations. The existing curriculum is still limited to the dialogue
+families tested; a ceiling should trigger broader verified curriculum
+development rather than repeated optimization of these cases.

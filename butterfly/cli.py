@@ -546,7 +546,8 @@ def command_vnext_transfer(args):
 def command_vnext_train_smoke(args):
     from .learning.vnext_train_smoke import run
 
-    report = run(args.model_dir, autonomy_idle=args.autonomy_idle, pilot=args.pilot)
+    report = run(args.model_dir, autonomy_idle=args.autonomy_idle,
+                 pilot=args.pilot, continuation=args.continue_pilot)
     output = {k: v for k, v in report.items() if k not in ("baseline_rows", "adapted_rows")}
     print(json.dumps(output, indent=2, ensure_ascii=False))
     if report["status"] != "complete":
@@ -903,8 +904,11 @@ def build_parser():
     sp = sub.add_parser("vnext-train-smoke", help="Bounded CPU LoRA feasibility test, no model promotion")
     sp.add_argument("--model-dir", required=True, help="Local safetensors Qwen2.5 0.5B checkpoint")
     sp.add_argument("--autonomy-idle", action="store_true")
-    sp.add_argument("--pilot", action="store_true",
-                    help="Train on generated development dialogues and evaluate fresh held-out cases")
+    training_mode = sp.add_mutually_exclusive_group()
+    training_mode.add_argument("--pilot", action="store_true",
+                               help="Train on generated development dialogues and evaluate fresh held-out cases")
+    training_mode.add_argument("--continue-pilot", action="store_true",
+                               help="Load the accepted pilot adapter and run at most two diagnostic learning cycles")
     sp.set_defaults(func=command_vnext_train_smoke)
 
     sp = sub.add_parser("vnext-learn", help="Run a bounded local in-context learning experiment")

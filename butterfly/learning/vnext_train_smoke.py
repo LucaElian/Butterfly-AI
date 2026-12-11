@@ -1,6 +1,8 @@
 """CPU LoRA feasibility test; isolated adapter, no registry or production changes."""
 import hashlib
 import math
+import json
+import re
 import secrets
 from pathlib import Path
 import time
@@ -144,10 +146,159 @@ def hash_file(path):
     return digest.hexdigest()
 
 
-def run(model_dir, *, autonomy_idle=False, pilot=False):
+def validate_pilot_source(source, root, base_sha256):
+    """Reconstruct the original canary and validate local artifact provenance."""
+    from .vnext_learning import is_correct
+
+    if (source.get("status") != "complete" or source.get("training_mode") != "bounded_supervised_lora"
+            or source.get("base_sha256") != base_sha256
+            or source.get("base_weights_changed") is not False
+            or source.get("registry_changed") is not False):
+        raise ValueError("Incompatible source pilot")
+    attempt = source["attempt_id"]
+    if not isinstance(attempt, str) or not re.fullmatch(r"[0-9a-f]{32}", attempt):
+        raise ValueError("Invalid source attempt ID")
+    relative = Path("training_state") / "vnext-pilot" / attempt
+    if source["adapter_path"] != relative.as_posix():
+        raise ValueError("Unexpected adapter location")
+    adapter = (root / relative).resolve()
+    if not adapter.is_relative_to((root / "training_state" / "vnext-pilot").resolve()):
+        raise ValueError("Adapter path outside experimental artifacts")
+    if hash_file(adapter / "adapter_model.safetensors") != source["adapter_sha256"]:
+        raise ValueError("Source adapter hash mismatch")
+    development, anchor = pilot_cases(source["seed"])
+    if (fingerprint(development) != source["training_example_sha256"]
+            or fingerprint(anchor) != source["validation_sha256"]):
+        raise ValueError("Source exam fingerprint mismatch")
+    for rows in (source["baseline_rows"], source["adapted_rows"]):
+        if len(rows) != len(anchor):
+            raise ValueError("Incomplete source exam")
+        for case, row in zip(anchor, rows):
+            if ((row["case_id"], row["family"], row["expected"]) !=
+                    (case["id"], case["family"], case["expected"])
+                    or row["correct"] != (row["done_reason"] == "stop" and is_correct(row["answer"], case))):
+                raise ValueError("Inconsistent source exam result")
+    scores = pilot_decision(source["baseline_rows"], source["adapted_rows"])
+    if scores != source["evaluation"] or scores["decision"] != "accepted_experimental":
+        raise ValueError("Source pilot not accepted")
+    return adapter, development, anchor
+
+
+def select_development(cases, rows):
+    """Only verified failures plus at most one correct rehearsal per family."""
+    if len(cases) != len(rows):
+        raise ValueError("Incomplete development diagnosis")
+    selected = []
+    rehearsal = set()
+    failures = 0
+    for case, row in zip(cases, rows):
+        if (case["id"], case["family"], case["expected"]) != (
+                row["case_id"], row["family"], row["expected"]):
+            raise ValueError("Unpaired development diagnosis")
+        if not row["correct"]:
+            selected.append(case)
+            failures += 1
+        elif case["family"] not in rehearsal:
+            rehearsal.add(case["family"])
+            selected.append(case)
+    return (selected, failures) if failures else ([], 0)
+
+
+def retention_regressions(before, after):
+    if [(r["case_id"], r["family"], r["expected"]) for r in before] != [
+            (r["case_id"], r["family"], r["expected"]) for r in after]:
+        raise ValueError("Unpaired retention evaluation")
+    return [b["case_id"] for b, a in zip(before, after) if b["correct"] and not a["correct"]]
+
+
+def continuation_cycle(model, tokenizer, source, anchor, old_development, report, path):
+    import torch
+    from .vnext_learning import _names, score
+
+    def assess_visible(cases, label):
+        print(label + ": ", end="", flush=True)
+        rows = assess_model(model, tokenizer, cases, progress=lambda: print(".", end="", flush=True))
+        print()
+        return rows
+
+    report["phase"] = "source_retention"
+    anchor_before = assess_visible(anchor, "Retained adapter")
+    report["source_retention"] = score(anchor_before)
+    if retention_regressions(source["adapted_rows"], anchor_before):
+        report["continuation_decision"] = "source_retention_failed"
+        return
+    excluded = _names(old_development) | _names(anchor)
+    report["accepted_cycles"] = 0
+    report["cycles"] = []
+    for index in range(2):
+        seed = secrets.randbits(32)
+        development, validation = pilot_cases(seed)
+        names = _names(development) | _names(validation)
+        if names & excluded:
+            raise ValueError("Repeated development or evaluation entities")
+        excluded |= names
+        # The generator reuses IDs across development banks; qualify them
+        # here without changing the original pilot fingerprint.
+        development = [{**case, "id": f"cycle-{index}-dev-{i}-{case['id']}"}
+                       for i, case in enumerate(development)]
+        record = {"cycle": index + 1, "seed": seed,
+                  "development_sha256": fingerprint(development),
+                  "validation_sha256": fingerprint(validation)}
+        report["cycles"].append(record)
+        report["phase"] = "diagnosis"
+        save_json(path, report)
+        diagnosed = assess_visible(development, "Development diagnosis")
+        selected, failures = select_development(development, diagnosed)
+        record.update(development=score(diagnosed), failures=failures,
+                      selected_examples=len(selected), selected_sha256=fingerprint(selected))
+        if not failures:
+            record["decision"] = "no_development_failures"
+            report["continuation_decision"] = record["decision"]
+            save_json(path, report)
+            break
+        # Freeze training material before evaluating the fresh holdout.
+        batches = [make_batch(tokenizer, case_messages(case), case["expected"]) for case in selected]
+        report["phase"] = "baseline"
+        baseline = assess_visible(validation, "Current adapter")
+        if all(row["correct"] for row in baseline):
+            record.update(decision="no_validation_headroom", baseline=score(baseline))
+            report["continuation_decision"] = record["decision"]
+            save_json(path, report)
+            break
+        params = [p for p in model.parameters() if p.requires_grad]
+        snapshot = [p.detach().clone() for p in params]
+        report["phase"] = "train"
+        save_json(path, report)
+        record["training"] = train_batches(model, batches, progress=lambda step, loss:
+                                           print(f"Training {step}/{len(batches)} loss={loss:.4f}", flush=True)
+                                           if step % 6 == 0 or step == len(batches) else None)
+        report["phase"] = "evaluation"
+        adapted = assess_visible(validation, "Candidate")
+        anchor_after = assess_visible(anchor, "Retention canary")
+        record["evaluation"] = pilot_decision(baseline, adapted)
+        record["retention_regressions"] = retention_regressions(anchor_before, anchor_after)
+        if (record["evaluation"]["decision"] != "accepted_experimental"
+                or record["retention_regressions"]):
+            with torch.no_grad():
+                for param, old in zip(params, snapshot):
+                    param.copy_(old)
+            record["decision"] = "rejected_and_rolled_back"
+            report["continuation_decision"] = record["decision"]
+            save_json(path, report)
+            break
+        record["decision"] = "accepted_experimental"
+        report["accepted_cycles"] += 1
+        report["continuation_decision"] = record["decision"]
+        anchor_before = anchor_after
+        save_json(path, report)
+
+
+def run(model_dir, *, autonomy_idle=False, pilot=False, continuation=False):
     if not autonomy_idle:
         raise SystemExit("Stop all Autonomy/practice processes before passing --autonomy-idle.")
-    path = ROOT / "reports" / ("vnext-train-pilot-latest.json" if pilot else "vnext-train-smoke-latest.json")
+    path = ROOT / "reports" / ("vnext-train-continuation-latest.json" if continuation
+                              else "vnext-train-pilot-latest.json" if pilot
+                              else "vnext-train-smoke-latest.json")
     attempt = uuid.uuid4().hex
     report = {"schema_version": 1, "attempt_id": attempt, "status": "running",
               "advisory_only": True, "registry_changed": False, "base_weights_changed": False,
@@ -159,9 +310,10 @@ def run(model_dir, *, autonomy_idle=False, pilot=False):
         import psutil
         import torch
         from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
-        from peft import LoraConfig, TaskType, get_peft_model
+        from peft import LoraConfig, TaskType, PeftModel, get_peft_model
 
-        report["training_mode"] = "bounded_supervised_lora" if pilot else "smoke"
+        report["training_mode"] = ("bounded_continual_lora" if continuation
+                                   else "bounded_supervised_lora" if pilot else "smoke")
         model_dir = Path(model_dir).resolve()
         if not model_dir.is_dir():
             raise ValueError("Local checkpoint required")
@@ -177,6 +329,12 @@ def run(model_dir, *, autonomy_idle=False, pilot=False):
                 or config.num_attention_heads != 14 or config.num_key_value_heads != 2):
             raise ValueError("Pilot requires Qwen2.5 0.5B architecture")
         report["base_sha256"] = hash_file(model_dir / "model.safetensors")
+        if continuation:
+            source = json.loads((ROOT / "reports" / "vnext-train-pilot-latest.json").read_text(encoding="utf-8"))
+            source_adapter, old_development, anchor = validate_pilot_source(source, ROOT, report["base_sha256"])
+            report.update(source_attempt_id=source["attempt_id"],
+                          source_adapter_sha256=source["adapter_sha256"],
+                          source_adapter_path=source["adapter_path"])
         report["phase"] = "load"
         tokenizer = AutoTokenizer.from_pretrained(model_dir, local_files_only=True, trust_remote_code=False)
         base = AutoModelForCausalLM.from_pretrained(model_dir, local_files_only=True,
@@ -186,16 +344,19 @@ def run(model_dir, *, autonomy_idle=False, pilot=False):
         if not 450_000_000 <= total <= 550_000_000:
             raise ValueError("Unexpected base parameter count")
         base.config.use_cache = False
-        model = get_peft_model(base, LoraConfig(task_type=TaskType.CAUSAL_LM, r=4,
+        model = (PeftModel.from_pretrained(base, source_adapter, is_trainable=True, local_files_only=True)
+                 if continuation else get_peft_model(base, LoraConfig(task_type=TaskType.CAUSAL_LM, r=4,
                                                lora_alpha=8, lora_dropout=0,
-                                               target_modules=["q_proj", "v_proj"], bias="none"))
+                                               target_modules=["q_proj", "v_proj"], bias="none")))
         trainable = [(n, p) for n, p in model.named_parameters() if p.requires_grad]
         if not trainable or any("lora_" not in n for n, _ in trainable):
             raise RuntimeError("Unexpected unfrozen base parameters")
         report.update(base_parameters=total, trainable_parameters=sum(p.numel() for _, p in trainable),
                       training_example_sha256=fingerprint([MESSAGES, ANSWER]), phase="train")
         save_json(path, report)
-        if pilot:
+        if continuation:
+            continuation_cycle(model, tokenizer, source, anchor, old_development, report, path)
+        elif pilot:
             seed = secrets.randbits(32)
             development, validation = pilot_cases(seed)
             batches = [make_batch(tokenizer, case_messages(case), case["expected"])
@@ -230,11 +391,18 @@ def run(model_dir, *, autonomy_idle=False, pilot=False):
         if any(p.grad is not None for p in model.parameters() if not p.requires_grad):
             raise RuntimeError("Unexpected frozen parameter gradient")
         report["phase"] = "save_adapter"
-        adapter = ROOT / "training_state" / ("vnext-pilot" if pilot else "vnext-smoke") / attempt
-        model.save_pretrained(adapter, safe_serialization=True)
-        weights = adapter / "adapter_model.safetensors"
-        report["adapter_sha256"] = hashlib.sha256(weights.read_bytes()).hexdigest()
-        report["adapter_path"] = adapter.relative_to(ROOT).as_posix()
+        if not continuation or report.get("accepted_cycles", 0):
+            adapter = ROOT / "training_state" / ("vnext-continuation" if continuation
+                                                 else "vnext-pilot" if pilot else "vnext-smoke") / attempt
+            model.save_pretrained(adapter, safe_serialization=True)
+            weights = adapter / "adapter_model.safetensors"
+            report["adapter_sha256"] = hash_file(weights)
+            report["adapter_path"] = adapter.relative_to(ROOT).as_posix()
+        else:
+            report["adapter_path"] = None
+            report["adapter_sha256"] = None
+        if continuation and hash_file(source_adapter / "adapter_model.safetensors") != source["adapter_sha256"]:
+            raise RuntimeError("Source adapter changed during experiment")
         if hash_file(model_dir / "model.safetensors") != report["base_sha256"]:
             raise RuntimeError("Base checkpoint changed during experiment")
         report["status"] = "complete"
