@@ -564,3 +564,15 @@ python -m butterfly computer-practice --model llama3.1:8b
 Check the command exit status and the current attempt report. The Windows
 lifecycle tests and the real UI exercise must run on the target Windows
 machine; simulated reporting tests alone do not validate UI integration.
+
+
+## Continuous integration
+
+The Computer Use tests workflow runs the same selected regression suite on
+GitHub-hosted Windows and Linux runners with Python 3.13 and CPU PyTorch.
+Windows-only lifecycle tests are expected to skip on Linux. No Ollama
+server, model weights, private reports, screenshots or credentials are
+required. The workflow does not run interactive Windows UI episodes or
+measure model capability; real UI and model validation still require an
+appropriate local Windows session. The first run must complete before CI
+is treated as validated.
