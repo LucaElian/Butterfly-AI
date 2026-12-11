@@ -543,6 +543,15 @@ def command_vnext_transfer(args):
     print(json.dumps(summarize(report), indent=2, ensure_ascii=False))
 
 
+def command_vnext_train_smoke(args):
+    from .learning.vnext_train_smoke import run
+
+    report = run(args.model_dir, autonomy_idle=args.autonomy_idle)
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    if report["status"] != "complete":
+        raise SystemExit(1)
+
+
 def command_vnext_learn(args):
     from .learning.vnext_learning import diagnose, summarize
 
@@ -889,6 +898,11 @@ def build_parser():
     sp.add_argument("--embedding-model", default=None, help="Use an installed local encoder and calibrated abstention instead of generative selection")
     sp.add_argument("--verified-retry", action="store_true", help="Compare bounded retries after objective verification failures")
     sp.set_defaults(func=command_vnext_transfer)
+
+    sp = sub.add_parser("vnext-train-smoke", help="Bounded CPU LoRA feasibility test, no model promotion")
+    sp.add_argument("--model-dir", required=True, help="Local safetensors Qwen2.5 0.5B checkpoint")
+    sp.add_argument("--autonomy-idle", action="store_true")
+    sp.set_defaults(func=command_vnext_train_smoke)
 
     sp = sub.add_parser("vnext-learn", help="Run a bounded local in-context learning experiment")
     sp.add_argument("--model", required=True)
