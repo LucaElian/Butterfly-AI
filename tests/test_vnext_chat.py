@@ -155,3 +155,49 @@ def test_lora_backend_uses_existing_runtime_guard():
     runtime = ButterflyRuntime(native_chat_backend=backend)
     assert runtime.respond("manda un mail").route != "neural"
     assert "4" in runtime.respond("2 + 2").answer
+
+
+@pytest.mark.parametrize("prompt", ["en que anio estamos?", "¿En qué año estamos?", "cual es el año actual", "en que mes estamos"])
+def test_native_calendar_question_uses_clock(prompt):
+    from datetime import datetime
+    candidate = Candidate()
+    result = ButterflyRuntime(native_chat_backend=OllamaChatBackend(candidate)).respond(prompt)
+    assert result.metadata["tool"] == "system.time"
+    assert str(datetime.now().year) in result.answer
+    assert not candidate.calls
+
+
+@pytest.mark.parametrize("prompt", ["quien es el presidente actual de Argentina?", "¿Cuál es el tipo de cambio vigente?"])
+def test_native_current_fact_uses_existing_search(monkeypatch, prompt):
+    from butterfly.knowledge import TEMPORAL_RE
+    candidate = Candidate()
+    store = object()
+    monkeypatch.setattr("butterfly.runtime.KnowledgeStore", lambda: store)
+    calls = []
+    def retrieve(query, *, mode, store):
+        calls.append((query, mode))
+        return {"answer": "Consulta sin evidencia suficiente", "route": "web_search", "grounded": False}
+    monkeypatch.setattr("butterfly.runtime.answer_knowledge_query", retrieve)
+    result = ButterflyRuntime(native_chat_backend=OllamaChatBackend(candidate)).respond(prompt)
+    assert result.route == "web_search"
+    assert calls == [(prompt, "web")]
+    assert TEMPORAL_RE.search(prompt)
+    assert not candidate.calls
+
+
+@pytest.mark.parametrize("prompt", ["no", "si", "ok"])
+def test_native_feedback_without_pending_plan_is_conversation(prompt):
+    candidate = Candidate()
+    runtime = ButterflyRuntime(native_chat_backend=OllamaChatBackend(candidate))
+    result = runtime.respond(prompt, [("Pregunta", "Respuesta anterior")])
+    assert result.route == "neural"
+    assert result.metadata["routing_policy"] == "native_feedback_without_pending_action"
+    assert candidate.calls[-1][1]["messages"][-1]["content"] == prompt
+
+
+def test_explicit_confirmation_without_plan_still_blocked():
+    candidate = Candidate()
+    runtime = ButterflyRuntime(native_chat_backend=OllamaChatBackend(candidate))
+    result = runtime.respond("confirmar deadbeef", [("Pregunta", "Respuesta anterior")])
+    assert result.metadata["status"] == "NO_PENDING_STATE"
+    assert not candidate.calls

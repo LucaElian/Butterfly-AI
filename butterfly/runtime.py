@@ -1006,6 +1006,15 @@ class ButterflyRuntime:
                 return RuntimeResponse(_format_action_plan(pending), "local_action", True, _action_metadata(pending, pending=True))
 
         if is_confirmation(prompt) or is_rejection(prompt) or _is_cancellation_request(prompt):
+            # Ordinary conversational feedback is not approval of an action.
+            # Pending plans were handled above; explicit cancellation and
+            # fingerprint confirmations still fail closed without a plan.
+            if (getattr(self, "native_chat_backend", None) is not None and history
+                    and _normalized(prompt).strip(" .!?¿¡") in {"si", "sisi", "no", "nop", "ok", "okay"}):
+                response = self.neural_respond(prompt, history, **generation_kwargs)
+                response.metadata.update(dialogue_metadata)
+                response.metadata["routing_policy"] = "native_feedback_without_pending_action"
+                return response
             return _ask_without_pending_response()
         if _is_pending_state_question(prompt) and not _is_undo_request(prompt):
             return _ask_without_pending_response()

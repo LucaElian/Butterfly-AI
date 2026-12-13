@@ -20,7 +20,7 @@ STOPWORDS = {
     "y", "o", "a", "antes", "encontramos", "encontraste", "recordame", "busca", "memoria", "guardado",
 }
 TEMPORAL_RE = re.compile(
-    r"\b(hoy|actualmente|ahora|reciente|ultima version|version actual|latest|precio actual|quien es actualmente)\b",
+    r"\b(hoy|actualmente|ahora|reciente|ultima version|version actual|latest|precio actual|quien es actualmente|actual(?:es)?|vigente(?:s)?)\b",
     re.I,
 )
 

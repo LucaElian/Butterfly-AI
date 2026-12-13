@@ -119,3 +119,23 @@ normal chat prompt and decoding differ from the pilot exam; actual chat
 quality remains unverified. No automatic training from chat and no
 promotion. The option loads the original pilot only; continuous adapter
 selection and broader curriculum integration remain future work.
+
+
+## Real chat feedback and routing regressions
+
+A user trial successfully loaded the accepted LoRA adapter into the unified
+chat, but it gave outdated facts and year, repeated a contradicted answer,
+and treated conversational "no" as an action rejection without a pending
+plan. This is negative evidence against broad conversational competence
+despite the earlier 9/9 synthetic exam.
+
+Calendar queries now use the existing system clock, explicit current or
+currently valid fact questions use existing web retrieval and temporal
+freshness policy, and short conversational yes/no feedback with history
+uses native conversation only when no pending proposal/action exists.
+Explicit confirmations remain blocked without a plan. Native system
+instructions request reconsideration of corrections and uncertainty.
+No current officeholder or year is hardcoded. The existing retrieval
+pipeline may still fail to obtain or synthesize reliable evidence;
+routing tests use a fake retrieval function, not live web results.
+No model training, promotion or automatic learning from the transcript.

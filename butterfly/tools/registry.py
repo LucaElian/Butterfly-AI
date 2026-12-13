@@ -152,6 +152,8 @@ def select_local_tool(prompt: str, *, base_dir: Path | None = None) -> ToolCall 
     if _contains_write_intent(low):
         return ToolCall("local.unsupported", {"reason": "write_or_execution_not_enabled"})
 
+    if re.fullmatch(r"[¿?¡! ]*(?:en que (?:ano|anio) estamos|que (?:ano|anio) es|cual es el (?:ano|anio) actual|(?:que|en que) (?:mes|dia) estamos)[¿?¡!. ]*", low):
+        return ToolCall("system.time", {})
     if re.search(r"\b(hora|fecha|current time|que dia es)\b", low):
         return ToolCall("system.time", {})
     if re.search(r"\b(version(?: de)? python|python)\b", low) and re.search(r"\b(tengo|instalada|instalado|executable|exe|en esta pc|en mi pc)\b", low):

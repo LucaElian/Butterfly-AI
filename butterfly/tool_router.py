@@ -79,6 +79,9 @@ def deterministic_tool_decision(prompt: str, *, memory_available: bool = False) 
     if re.search(rf"\b({action_verbs})\b", low):
         return _decision(ToolRoute.ASK, "unsupported_or_side_effect_action", 0.86)
 
+    if re.search(r"\b(?:quien|cual|cuales|cuanto|cuanta)\b.{0,120}\b(?:actual(?:es)?|vigente(?:s)?)\b", low):
+        return _decision(ToolRoute.SEARCH, "freshness_required", 0.92)
+
     if re.search(r"\b(actualmente|hoy|ahora|reciente|recientes|actualizadas|ultima version|version actual|version mas nueva|latest|precio actual|temperatura|clima|noticias|changelog|quien es actualmente)\b", low):
         return _decision(ToolRoute.SEARCH, "freshness_required", 0.92)
 
