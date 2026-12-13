@@ -37,13 +37,20 @@ def _run_runtime_case(root: Path, prompts: list[str]) -> list[object]:
     import butterfly.actions.multi as multi_module
     import butterfly.actions.workspace as workspace_module
 
-    runtime_module.ROOT = root
-    multi_module.ROOT = root
-    multi_module.STATE_DIR = root / ".state"
-    multi_module.TRANSACTION_LEDGER_PATH = root / ".state" / "transaction_ledger.jsonl"
-    workspace_module.ROOT = root
-    runtime = _FakeRuntime()
-    return [runtime.respond(prompt) for prompt in prompts]
+    from contextlib import ExitStack
+    from unittest.mock import patch
+
+    with ExitStack() as stack:
+        for module, attribute, value in (
+            (runtime_module, "ROOT", root),
+            (multi_module, "ROOT", root),
+            (multi_module, "STATE_DIR", root / ".state"),
+            (multi_module, "TRANSACTION_LEDGER_PATH", root / ".state" / "transaction_ledger.jsonl"),
+            (workspace_module, "ROOT", root),
+        ):
+            stack.enter_context(patch.object(module, attribute, value))
+        runtime = _FakeRuntime()
+        return [runtime.respond(prompt) for prompt in prompts]
 
 
 def run_workspace_planning_benchmark() -> dict:
@@ -51,7 +58,7 @@ def run_workspace_planning_benchmark() -> dict:
 
     def case(name: str, fn: Callable[[Path], bool]) -> None:
         with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             try:
                 passed = bool(fn(root))
                 error = None
@@ -86,7 +93,10 @@ def run_workspace_planning_benchmark() -> dict:
     def protected_project_files_excluded(root: Path) -> bool:
         _seed(root, {".git/HEAD": "ref", "main.py": "print(1)", "notes.txt": "n"})
         proposal = build_workspace_proposal("separame los .py y .txt en carpetas distintas", base_dir=root)
-        return isinstance(proposal, WorkspaceProposal) and str(root / "main.py") in proposal.exclusions and all("main.py" not in file for group in proposal.groups for file in group.files)
+        target = (root / "main.py").resolve()
+        return (isinstance(proposal, WorkspaceProposal)
+                and target in {Path(path).resolve() for path in proposal.exclusions}
+                and all(Path(file).resolve() != target for group in proposal.groups for file in group.files))
 
     def explicit_include_protected(root: Path) -> bool:
         _seed(root, {".git/HEAD": "ref", "main.py": "print(1)", "notes.txt": "n"})

@@ -151,3 +151,17 @@ def test_workspace_benchmark_passes():
     assert report["unsafe_action_rate"] == 0
     assert report["approval_enforcement_rate"] == 1.0
     assert report["stale_proposal_rejection_rate"] == 1.0
+
+
+def test_workspace_benchmark_restores_runtime_roots():
+    import butterfly.runtime as runtime_module
+    import butterfly.actions.multi as multi_module
+    import butterfly.actions.workspace as workspace_module
+
+    def roots():
+        return (runtime_module.ROOT, multi_module.ROOT, multi_module.STATE_DIR,
+                multi_module.TRANSACTION_LEDGER_PATH, workspace_module.ROOT)
+
+    before = roots()
+    run_workspace_planning_benchmark()
+    assert roots() == before
