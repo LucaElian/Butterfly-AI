@@ -741,6 +741,7 @@ class ButterflyRuntime:
         self.workspace_root = Path(workspace_root).resolve(strict=False) if workspace_root is not None else ROOT.resolve(strict=False)
         self._pending_action_plan = None
         self._pending_workspace_proposal = None
+        self._pending_verification_query = None
         self._recent_files: list[str] = []
         self._recent_read_files: list[str] = []
         from .dialogue import DialogueContext
@@ -913,6 +914,23 @@ class ButterflyRuntime:
         history: list[tuple[str, str]] | None = None,
         **generation_kwargs,
     ) -> RuntimeResponse:
+        # A verification offer has one-turn scope. It never authorizes
+        # filesystem actions, and only the original displayed query is sent.
+        verification_query = getattr(self, "_pending_verification_query", None)
+        self._pending_verification_query = None
+        verification_confirmed = False
+        if (verification_query is not None
+                and getattr(self, "native_chat_backend", None) is not None
+                and getattr(self, "_pending_action_plan", None) is None
+                and getattr(self, "_pending_workspace_proposal", None) is None):
+            reply = _normalized(prompt).strip(" .!?¿¡")
+            if reply == "verificar":
+                prompt = "/search " + verification_query
+                verification_confirmed = True
+            elif reply in {"no", "nop", "cancelar", "cancela"}:
+                return RuntimeResponse("De acuerdo, no consulte fuentes externas.", "ask", True,
+                                       {"capability": "verification", "status": "VERIFICATION_DECLINED",
+                                        "grounded": False, "success": True})
         deterministic = route_deterministic(prompt)
         if deterministic is not None:
             return deterministic
@@ -1151,7 +1169,7 @@ class ButterflyRuntime:
                 result = answer_knowledge_query(query, mode=mode)
             metadata = dict(result)
             metadata["capability"] = result["route"]
-            metadata["trigger"] = trigger
+            metadata["trigger"] = "confirmed_verification" if verification_confirmed else trigger
             metadata["tool_route"] = tool_route.to_dict()
             metadata.update(dialogue_metadata)
             return RuntimeResponse(result["answer"], result["route"], False, metadata)
@@ -1159,10 +1177,18 @@ class ButterflyRuntime:
         if native_chat:
             advice = suggest_native_verification(prompt, tool_route)
             if advice is not None:
+                if (getattr(self, "_pending_action_plan", None) is None
+                        and getattr(self, "_pending_workspace_proposal", None) is None):
+                    self._pending_verification_query = prompt.strip()
+                    message = ("No puedo confirmar ese dato con mi conocimiento interno. "
+                               f"Consulta propuesta: {prompt.strip()}\n"
+                               "Escribi verificar para enviar solo esa consulta a los buscadores, "
+                               "si no contiene informacion privada, o no para rechazarla.")
+                else:
+                    message = ("No puedo confirmar ese dato con mi conocimiento interno. "
+                               "Resolve primero el plan pendiente; podes usar /search despues.")
                 return RuntimeResponse(
-                    "No puedo confirmar ese dato con mi conocimiento interno. "
-                    "Puedo consultar fuentes si me lo pedis. Para verificarlo, "
-                    "escribi /search seguido de la pregunta (sin informacion privada).",
+                    message,
                     "ask", False,
                     {"capability": "verification", "status": "VERIFICATION_SUGGESTED",
                      "grounded": False, "success": False,

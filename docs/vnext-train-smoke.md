@@ -156,3 +156,21 @@ action, override offline requests, or replace the ordinary native router.
 Coverage is limited and false positives/negatives remain possible.
 The separate problem of understanding corrections is not solved.
 The existing retrieval pipeline still needs end-to-end verification.
+
+
+### Evidence boundary and verification consent
+
+The native verification offer is now a one-turn state, distinct from
+action confirmation. Only the explicit reply "verificar" authorizes
+search of the exact displayed query; "no" declines it, and any other
+turn expires it. No conversation history is appended to the request.
+Pending action/proposal guards remain in force. Ordinary explicit search
+routes are unchanged. The web retrieval path uses only documents fetched
+successfully during the current request, not snippets from failed fetches
+or old cache hits. Historical memory remains separately accessible.
+A successful page fetch is not proof of factual truth or publication
+freshness. Neither retrieved text nor user corrections are automatically
+approved for neural training. No registry changes. Tests cover controlled
+retrieval success/failure, consent and expiration; CI also runs existing
+knowledge, search, synthesis, routing and action regression suites.
+The broader verified-experience-to-LoRA learning bridge is still pending.

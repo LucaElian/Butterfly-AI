@@ -150,3 +150,28 @@ def test_runtime_search_route_does_not_need_model(monkeypatch):
     assert response.route == "web_search"
     assert response.answer == "grounded Redis via web"
     assert response.metadata["trigger"] == "manual_search"
+
+
+def test_web_request_never_uses_old_cache_after_failed_fetch(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.sqlite")
+    text = "Redis es una base de datos en memoria que permite guardar y consultar estructuras de datos de forma eficiente."
+    store.add_document(url="https://es.wikipedia.org/wiki/Redis", title="Redis",
+                       text=text, provider="test", trust=0.9)
+    class FailedFetch(FakeWeb):
+        def fetch_text(self, *args, **kwargs):
+            raise TimeoutError("fetch failed")
+    result = answer_knowledge_query("Redis", store=store, web=FailedFetch())
+    assert not result["grounded"]
+    assert result["hits"] == []
+    assert result["errors"]
+    assert store.search("Redis")[0].text == text
+
+
+def test_web_request_does_not_mix_unrelated_cached_sources(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.sqlite")
+    store.add_document(url="https://example.org/redis-old", title="Redis",
+                       text="Redis es una base de datos en memoria. Este documento historico no fue consultado en esta solicitud.",
+                       provider="test", trust=0.99)
+    report = answer_knowledge_query("Redis", store=store, web=FakeWeb())
+    assert report["hits"]
+    assert all(h["url"] == "https://es.wikipedia.org/wiki/Redis" for h in report["hits"])

@@ -232,3 +232,36 @@ def test_verification_advice_cannot_dispatch_other_learned_routes(monkeypatch):
                         lambda _: ToolDecision(ToolRoute.LOCAL, 0.99, "mock", "learned"))
     fallback = ToolDecision(ToolRoute.ANSWER, 0.45, "low_confidence_default_answer", "fallback")
     assert suggest_native_verification("quien es el titular del cargo?", fallback) is None
+
+
+def test_native_verification_offer_can_be_confirmed_once(monkeypatch):
+    calls = []
+    monkeypatch.setattr("butterfly.runtime.KnowledgeStore", lambda: object())
+    def retrieve(query, *, mode, store):
+        calls.append((query, mode))
+        return {"answer": "No encontre evidencia suficiente", "route": "web_search", "grounded": False}
+    monkeypatch.setattr("butterfly.runtime.answer_knowledge_query", retrieve)
+    candidate = Candidate()
+    runtime = ButterflyRuntime(native_chat_backend=OllamaChatBackend(candidate))
+    question = "quien es el presidente de argentina?"
+    offer = runtime.respond(question)
+    assert offer.metadata["status"] == "VERIFICATION_SUGGESTED"
+    assert not calls
+    result = runtime.respond("verificar", [(question, offer.answer)])
+    assert result.metadata["trigger"] == "confirmed_verification"
+    assert calls == [(question, "web")]
+    assert not candidate.calls
+    assert runtime._pending_verification_query is None
+
+
+def test_native_verification_offer_declined_or_expired(monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("No web request is authorized")
+    monkeypatch.setattr("butterfly.runtime.answer_knowledge_query", unexpected)
+    runtime = ButterflyRuntime(native_chat_backend=OllamaChatBackend(Candidate()))
+    question = "quien es el presidente de argentina?"
+    runtime.respond(question)
+    assert runtime.respond("no").metadata["status"] == "VERIFICATION_DECLINED"
+    runtime.respond(question)
+    assert "4" in runtime.respond("2 + 2").answer
+    assert runtime._pending_verification_query is None

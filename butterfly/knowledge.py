@@ -330,6 +330,24 @@ class KnowledgeStore:
             hits = [hit for hit in hits if not require_fresh or _is_fresh(hit.fetched_at, query)]
             return _rank_hits(hits, query)[:limit]
 
+    def search_fetched_documents(self, query: str, document_ids, *, limit: int = 5) -> list[KnowledgeHit]:
+        """Rank only documents successfully fetched in this request."""
+        ids = sorted(set(int(value) for value in document_ids))
+        if not ids:
+            return []
+        if len(ids) > 100:
+            raise ValueError("Too many fetched documents")
+        placeholders = ",".join("?" for _ in ids)
+        with self.connect() as c:
+            rows = c.execute(
+                "SELECT d.id,d.title,d.url,k.id,k.chunk_index,k.text,d.provider,k.trust,d.fetched_at "
+                "FROM knowledge_chunks k JOIN source_documents d ON d.id=k.document_id "
+                f"WHERE d.id IN ({placeholders})",
+                ids,
+            ).fetchall()
+        hits = [self._row_to_hit(row, query) for row in rows]
+        return _rank_hits(hits, query)[:limit]
+
     def _row_to_hit(self, row, query: str) -> KnowledgeHit:
         return KnowledgeHit(
             document_id=int(row[0]),
@@ -416,6 +434,10 @@ def answer_knowledge_query(
 
     if mode == "web":
         searched_web = True
+        # Explicit web retrieval must not silently fall back to historical
+        # cache entries or unvisited search snippets.
+        hits = []
+        fetched_ids = []
         policy = SourceTrustPolicy()
         try:
             if web is not None:
@@ -439,18 +461,19 @@ def answer_knowledge_query(
                         fetched_at = page.fetched_at
                 except Exception as exc:
                     errors.append(str(exc))
-                    text = snippet
+                    continue
                 if text:
-                    store.add_document(
+                    fetched_ids.append(store.add_document(
                         url=url,
                         title=title,
                         text=text,
                         provider=provider,
                         trust=policy.trust(url),
                         fetched_at=fetched_at,
-                        metadata={"query": query, "lookup_query": lookup_query, "untrusted_document_content": True},
-                    )
-            hits = _dedupe_hits(store.search(retrieval_query, limit=limit, require_fresh=require_fresh) + ([] if require_fresh else hits))
+                        metadata={"query": query, "lookup_query": lookup_query,
+                                  "untrusted_document_content": True, "fetched_page": True},
+                    ))
+            hits = _dedupe_hits(store.search_fetched_documents(retrieval_query, fetched_ids, limit=limit))
         except Exception as exc:
             errors.append(str(exc))
 
