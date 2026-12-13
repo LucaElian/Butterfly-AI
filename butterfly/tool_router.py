@@ -110,4 +110,28 @@ def determine_tool_route(prompt: str, *, memory_available: bool = False, use_lea
     return ToolDecision(ToolRoute.ANSWER, 0.45, "low_confidence_default_answer", "fallback")
 
 
-__all__ = ["ToolRoute", "ToolDecision", "deterministic_tool_decision", "determine_tool_route"]
+def suggest_native_verification(prompt: str, decision: ToolDecision) -> ToolDecision | None:
+    """Reuse the learned router as advice, never as permission to call a tool.
+
+    The NB score is not calibrated. Restrict the experiment to short direct
+    factual questions left unresolved by the deterministic router. In
+    particular, never override explicit offline requests or pending actions.
+    """
+    if decision.route != ToolRoute.ANSWER or decision.reason_code != "low_confidence_default_answer":
+        return None
+    raw = str(prompt or "").strip()
+    low = _normalized(raw).lstrip("¿ ")
+    if not 1 <= len(raw) <= 240 or "\n" in raw or "\r" in raw:
+        return None
+    if not re.match(r"^(?:quien|quienes|cual|cuales|cuanto|cuanta|cuantos|cuantas)\s+", low):
+        return None
+    from .learned_tool_router import learned_tool_decision
+
+    advice = learned_tool_decision(raw)
+    if advice.route == ToolRoute.SEARCH and advice.confidence >= 0.90:
+        return advice
+    return None
+
+
+__all__ = ["ToolRoute", "ToolDecision", "deterministic_tool_decision", "determine_tool_route",
+           "suggest_native_verification"]

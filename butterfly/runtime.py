@@ -13,7 +13,7 @@ from .brain_backend import BrainBackend, NativeChatBackend, coerce_brain_backend
 from .config import ROOT, STATE_DIR
 from .epistemic.engine import EpistemicEngine
 from .knowledge import KnowledgeStore, TEMPORAL_RE, answer_knowledge_query
-from .tool_router import determine_tool_route
+from .tool_router import determine_tool_route, suggest_native_verification
 from .tool_decision import ToolRoute
 
 
@@ -1155,6 +1155,22 @@ class ButterflyRuntime:
             metadata["tool_route"] = tool_route.to_dict()
             metadata.update(dialogue_metadata)
             return RuntimeResponse(result["answer"], result["route"], False, metadata)
+
+        if native_chat:
+            advice = suggest_native_verification(prompt, tool_route)
+            if advice is not None:
+                return RuntimeResponse(
+                    "No puedo confirmar ese dato con mi conocimiento interno. "
+                    "Puedo consultar fuentes si me lo pedis. Para verificarlo, "
+                    "escribi /search seguido de la pregunta (sin informacion privada).",
+                    "ask", False,
+                    {"capability": "verification", "status": "VERIFICATION_SUGGESTED",
+                     "grounded": False, "success": False,
+                     "tool_route": tool_route.to_dict(),
+                     "verification_advice": advice.to_dict(),
+                     "routing_policy": "native_learned_verification_advisory",
+                     **dialogue_metadata},
+                )
 
         response = self.neural_respond(prompt, history, **generation_kwargs)
         if native_chat:

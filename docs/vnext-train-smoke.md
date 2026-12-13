@@ -139,3 +139,20 @@ No current officeholder or year is hardcoded. The existing retrieval
 pipeline may still fail to obtain or synthesize reliable evidence;
 routing tests use a fake retrieval function, not live web results.
 No model training, promotion or automatic learning from the transcript.
+
+
+### Implicit factual queries
+
+The follow-up trial confirmed that ordinary "no" no longer enters action
+confirmation, but that an implicit current-officeholder question without
+the word "actual" still falls back to the model and repeats obsolete
+knowledge. The existing naive Bayes router is therefore reused for
+advisory verification on short direct factual questions left unresolved
+by deterministic native routing. A SEARCH score of at least 0.90 asks
+the user to request verification explicitly via the existing /search
+command. This score is a heuristic, not calibrated confidence or evidence
+of truth. It does not send the prompt/history to the web, dispatch any
+action, override offline requests, or replace the ordinary native router.
+Coverage is limited and false positives/negatives remain possible.
+The separate problem of understanding corrections is not solved.
+The existing retrieval pipeline still needs end-to-end verification.

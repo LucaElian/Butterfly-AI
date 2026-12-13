@@ -201,3 +201,34 @@ def test_explicit_confirmation_without_plan_still_blocked():
     result = runtime.respond("confirmar deadbeef", [("Pregunta", "Respuesta anterior")])
     assert result.metadata["status"] == "NO_PENDING_STATE"
     assert not candidate.calls
+
+
+def test_native_implicit_fact_lookup_offers_verification_without_network(monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("advisory classification must not make a web request")
+    monkeypatch.setattr("butterfly.runtime.KnowledgeStore", unexpected)
+    monkeypatch.setattr("butterfly.runtime.answer_knowledge_query", unexpected)
+    candidate = Candidate()
+    runtime = ButterflyRuntime(native_chat_backend=OllamaChatBackend(candidate))
+    result = runtime.respond("quien es el presidente de argentina?")
+    assert result.metadata["status"] == "VERIFICATION_SUGGESTED"
+    assert result.metadata["verification_advice"]["route"] == "SEARCH"
+    assert not candidate.calls
+
+
+def test_verification_advice_does_not_override_offline_or_ordinary_chat():
+    from butterfly.tool_router import determine_tool_route, suggest_native_verification
+
+    for prompt in ["hola bebe", "no busques, quien es el presidente de argentina?",
+                   "quien es mi jefe", "explicame que es un presidente"]:
+        decision = determine_tool_route(prompt, use_learned=False)
+        assert suggest_native_verification(prompt, decision) is None
+
+
+def test_verification_advice_cannot_dispatch_other_learned_routes(monkeypatch):
+    from butterfly.tool_decision import ToolDecision, ToolRoute
+    from butterfly.tool_router import suggest_native_verification
+    monkeypatch.setattr("butterfly.learned_tool_router.learned_tool_decision",
+                        lambda _: ToolDecision(ToolRoute.LOCAL, 0.99, "mock", "learned"))
+    fallback = ToolDecision(ToolRoute.ANSWER, 0.45, "low_confidence_default_answer", "fallback")
+    assert suggest_native_verification("quien es el titular del cargo?", fallback) is None
