@@ -36,7 +36,12 @@ def command_chat(args):
                 if not args.autonomy_idle:
                     raise ValueError("Stop Autonomy and practice before passing --autonomy-idle")
                 from .vnext_chat import LocalLoraChatBackend
-                native = LocalLoraChatBackend.from_pilot(args.vnext_lora_model_dir)
+                native = LocalLoraChatBackend.from_pilot(args.vnext_lora_model_dir,
+                                                         precision=args.vnext_lora_precision,
+                                                         use_study=args.vnext_lora_study)
+                print("Resources:", json.dumps({k: v for k, v in native.model_metadata().items()
+                                                if k in {"precision", "load_seconds", "ram_available_before_mib",
+                                                         "rss_before_mib", "rss_loaded_mib", "peak_working_set_mib"}}))
             else:
                 from .vnext_chat import OllamaChatBackend
                 native = OllamaChatBackend.from_config(args.vnext_model)
@@ -433,9 +438,11 @@ def command_autonomy_loop(args):
         sleep_seconds=args.sleep_seconds,
         run_teacher=not args.no_teacher,
         computer_model=args.computer_model,
+        lora_model_dir=args.lora_model_dir,
     )
     diagnostic = report.get("computer_report") or {}
-    if diagnostic.get("status") in {"error", "safety_stop"}:
+    if diagnostic.get("status") in {"error", "safety_stop"} or (
+            args.lora_model_dir and (report.get("last_report") or {}).get("status") == "error"):
         raise SystemExit(1)
 
 
@@ -553,8 +560,10 @@ def command_vnext_train_smoke(args):
     from .learning.vnext_train_smoke import run
 
     report = run(args.model_dir, autonomy_idle=args.autonomy_idle,
-                 pilot=args.pilot, continuation=args.continue_pilot)
-    output = {k: v for k, v in report.items() if k not in ("baseline_rows", "adapted_rows")}
+                 pilot=args.pilot, continuation=args.continue_pilot, study=args.study)
+    output = {k: v for k, v in report.items()
+              if k not in ("baseline_rows", "adapted_rows", "study_baseline", "study_adapted",
+                           "study_protected_before", "study_protected_after")}
     print(json.dumps(output, indent=2, ensure_ascii=False))
     if report["status"] != "complete":
         raise SystemExit(1)
@@ -708,6 +717,9 @@ def build_parser():
                               help="Local Qwen base plus accepted experimental pilot adapter")
     sp.add_argument("--autonomy-idle", action="store_true",
                     help="Confirm no other training or practice process is running")
+    sp.add_argument("--vnext-lora-precision", choices=["fp32", "bf16"], default="fp32")
+    sp.add_argument("--vnext-lora-study", action="store_true",
+                    help="Use a validated accepted study adapter if available")
     sp.add_argument("--show-route", action="store_true", help="Print actual runtime route and decision reason")
     sp.set_defaults(func=command_chat)
 
@@ -920,6 +932,8 @@ def build_parser():
                                help="Train on generated development dialogues and evaluate fresh held-out cases")
     training_mode.add_argument("--continue-pilot", action="store_true",
                                help="Load the accepted pilot adapter and run at most two diagnostic learning cycles")
+    training_mode.add_argument("--study", action="store_true",
+                               help="Study existing routing and Computer Use intent curricula; preserve accepted adapters")
     sp.set_defaults(func=command_vnext_train_smoke)
 
     sp = sub.add_parser("vnext-learn", help="Run a bounded local in-context learning experiment")
@@ -963,6 +977,8 @@ def build_parser():
     sp.add_argument("--no-teacher", action="store_true")
     sp.add_argument("--computer-model", default=None,
                     help="Opt in to one owned Windows diagnostic before Autonomy; no concurrent runs")
+    sp.add_argument("--lora-model-dir", default=None,
+                    help="Opt in to 1-3 bounded experimental LoRA study cycles instead of legacy training")
     sp.set_defaults(func=command_autonomy_loop)
 
     sp = sub.add_parser("autonomy")

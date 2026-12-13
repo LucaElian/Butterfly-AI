@@ -174,3 +174,48 @@ approved for neural training. No registry changes. Tests cover controlled
 retrieval success/failure, consent and expiration; CI also runs existing
 knowledge, search, synthesis, routing and action regression suites.
 The broader verified-experience-to-LoRA learning bridge is still pending.
+
+
+## Broad study and reduced-memory inference
+
+The optional broad study reuses the existing tool routing training/held-out
+dataset and Computer Use intent development/validation cases. Context
+routing, the original pilot and cross-domain transfer examples are protected
+canaries. The learner diagnoses development errors, chooses at most 24
+balanced examples, trains only the LoRA adapter and accepts only a strict
+held-out improvement with no individual regression and no incorrect
+ambiguous-intent result. Predictions are text, never executed. No chat
+transcripts, web evidence or exam answers are used as training examples.
+The publicly authored fixed held-out sets are internal development gates,
+not independent generalization evidence; repeated selection may overfit.
+A separately hashed accepted artifact and report are preserved across
+invocations; unsuccessful cycles do not replace them.
+
+With other training and practice stopped:
+
+```bash
+.venv/lora/Scripts/python.exe -m butterfly autonomy-loop --lora-model-dir .venv/lora-model --cycles 2
+```
+
+This opt-in path runs at most two study sessions in this example, stops
+on a failed or unneeded update, respects the existing STOP_AUTONOMY flag
+between generations/optimizer steps, and does not run the legacy teacher
+or training. The existing optional --computer-model diagnostic remains
+available; it uses an independent Ollama model and owned fixtures, not
+the LoRA adapter. No learning from UI transitions yet. No global process
+lock; stop other processes manually.
+
+```bash
+.venv/lora/Scripts/python.exe -m butterfly chat --vnext-lora-model-dir .venv/lora-model --vnext-lora-study --vnext-lora-precision bf16 --autonomy-idle --show-route --temperature 0
+```
+
+BF16 is explicit and experimental: nominal base parameter storage is
+half FP32, but total RAM and CPU throughput are not predicted by weights
+alone. The 4 GiB preflight is provisional; actual working-set statistics
+are printed, and the original pilot canary must pass without regression
+before BF16 chat starts. FP32 remains the default with the original
+6 GiB guard. BF16 may be slower on CPUs without native acceleration.
+No precision changes during training. The chat flag selects only a
+locally validated accepted study artifact, otherwise the original pilot.
+Routing predictions from neural study are not wired into action dispatch.
+No registry promotion or base checkpoint mutation.

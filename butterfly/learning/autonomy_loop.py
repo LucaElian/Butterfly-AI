@@ -54,7 +54,10 @@ def run_autonomy_loop(
     run_teacher: bool = True,
     clear_stale_stop: bool = True,
     computer_model: str | None = None,
+    lora_model_dir: str | None = None,
 ) -> dict[str, Any]:
+    if lora_model_dir is not None and not 1 <= cycles <= 3:
+        raise ValueError("LoRA Autonomy requires 1 to 3 explicit cycles")
     sleep_seconds = int(
         os.environ.get("BUTTERFLY_AUTONOMY_LOOP_SLEEP_SECONDS", "900")
         if sleep_seconds is None
@@ -101,6 +104,23 @@ def run_autonomy_loop(
         if stop_path.exists():
             print("STOP_AUTONOMY presente antes del proximo ciclo; loop termina.")
             break
+
+        if lora_model_dir is not None:
+            from .vnext_train_smoke import run as study_run
+            print("Experimental LoRA study: legacy teacher and training are not run.")
+            last_report = study_run(lora_model_dir, autonomy_idle=True, study=True,
+                                    stop_requested=stop_path.exists)
+            completed += 1
+            print("LoRA study:", last_report.get("status"), last_report.get("study_decision"),
+                  last_report.get("saved_path"))
+            if last_report.get("status") != "complete" or not last_report.get("accepted_cycles"):
+                break
+            if completed >= cycles or stop_path.exists():
+                break
+            # Release model references before another study invocation.
+            import gc
+            gc.collect()
+            continue
 
         if run_teacher:
             print("-" * 50)

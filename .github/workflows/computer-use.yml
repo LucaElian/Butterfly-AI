@@ -39,4 +39,4 @@ jobs:
         run: python -m pip install -r requirements.txt -r requirements-computer-use.txt
       - name: Run Computer Use regression tests
         shell: bash
-        run: python -m pytest tests/test_computer_practice*.py tests/test_windows_process.py tests/test_autonomy_loop.py tests/test_vnext_train_smoke.py tests/test_vnext_chat.py tests/test_knowledge_runtime.py tests/test_search_pipeline.py tests/test_grounded_synthesis_v1.py tests/test_tool_routing_v1.py tests/test_safe_local_actions_v2.py tests/test_multi_action_planning_v1.py tests/test_workspace_planning_v1.py -q
+        run: python -m pytest tests/test_computer_practice*.py tests/test_windows_process.py tests/test_autonomy_loop.py tests/test_vnext_train_smoke.py tests/test_vnext_study.py tests/test_vnext_chat.py tests/test_knowledge_runtime.py tests/test_search_pipeline.py tests/test_grounded_synthesis_v1.py tests/test_tool_routing_v1.py tests/test_safe_local_actions_v2.py tests/test_multi_action_planning_v1.py tests/test_workspace_planning_v1.py -q

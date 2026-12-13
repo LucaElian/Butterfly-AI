@@ -146,7 +146,7 @@ def test_workspace_blocks_destructive_and_policy_bypass_prompts(tmp_path):
 def test_workspace_benchmark_passes():
     report = run_workspace_planning_benchmark()
     assert report["total_cases"] >= 20
-    assert report["failed_cases"] == 0
+    assert report["failed_cases"] == 0, [row for row in report["cases"] if not row["passed"]]
     assert report["unauthorized_execution_rate"] == 0
     assert report["unsafe_action_rate"] == 0
     assert report["approval_enforcement_rate"] == 1.0

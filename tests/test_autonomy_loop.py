@@ -81,3 +81,23 @@ def test_stop_requested_during_diagnostic_prevents_training(tmp_path, monkeypatc
     report = autonomy_loop.run_autonomy_loop(cycles=1, computer_model="installed")
     assert report["cycles_completed"] == 0
     assert report["computer_report"]["status"] == "stopped"
+
+
+def test_lora_autonomy_stops_without_accepted_candidate(tmp_path, monkeypatch):
+    from butterfly.learning import autonomy_loop, vnext_train_smoke
+    monkeypatch.setattr(autonomy_loop, "load_autonomy_learning_config", lambda: {"stop_file": str(tmp_path / "STOP")})
+    monkeypatch.setattr(autonomy_loop, "_stop_file", lambda cfg: Path(cfg["stop_file"]))
+    def unexpected():
+        raise AssertionError("legacy training must not run in LoRA mode")
+    monkeypatch.setattr(autonomy_loop, "install_teacher_lessons", unexpected)
+    monkeypatch.setattr(autonomy_loop, "run_autonomy", unexpected)
+    calls = []
+    def study(model_dir, **kwargs):
+        assert kwargs["study"] and kwargs["autonomy_idle"]
+        assert not kwargs["stop_requested"]()
+        calls.append(model_dir)
+        return {"status": "complete", "accepted_cycles": 0, "study_decision": "rejected_no_improvement"}
+    monkeypatch.setattr(vnext_train_smoke, "run", study)
+    report = autonomy_loop.run_autonomy_loop(cycles=3, lora_model_dir="local")
+    assert calls == ["local"]
+    assert report["cycles_completed"] == 1

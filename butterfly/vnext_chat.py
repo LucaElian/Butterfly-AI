@@ -91,8 +91,9 @@ class LocalLoraChatBackend:
         self.metadata = dict(metadata)
 
     @classmethod
-    def from_pilot(cls, model_dir):
+    def from_pilot(cls, model_dir, *, precision="fp32", use_study=False):
         import json
+        import time
         from pathlib import Path
 
         import psutil
@@ -104,16 +105,30 @@ class LocalLoraChatBackend:
         from .learning.vnext_train_smoke import hash_file, validate_pilot_source
 
         model_dir = Path(model_dir).resolve()
-        if psutil.virtual_memory().available < 6 * 2**30:
-            raise RuntimeError("At least 6 GiB available RAM required for experimental CPU chat")
+        if precision not in {"fp32", "bf16"}:
+            raise ValueError("Unknown CPU inference precision")
+        minimum = 4 if precision == "bf16" else 6
+        available = psutil.virtual_memory().available
+        if available < minimum * 2**30:
+            raise RuntimeError(f"At least {minimum} GiB available RAM required for {precision} CPU chat")
+        process = psutil.Process()
+        before_rss = process.memory_info().rss
+        started = time.monotonic()
         source = json.loads((ROOT / "reports" / "vnext-train-pilot-latest.json").read_text(encoding="utf-8"))
         digest = hash_file(model_dir / "model.safetensors")
-        adapter, _, _ = validate_pilot_source(source, ROOT, digest)
+        adapter, _, anchor = validate_pilot_source(source, ROOT, digest)
+        pilot = source
+        if use_study:
+            from .learning.vnext_study import accepted_source
+            recovered = accepted_source(ROOT, source, anchor)
+            if recovered is not None:
+                adapter, source = recovered
         torch.set_num_threads(min(4, max(1, psutil.cpu_count(logical=True) or 1)))
         tokenizer = AutoTokenizer.from_pretrained(model_dir, local_files_only=True, trust_remote_code=False)
         base = AutoModelForCausalLM.from_pretrained(model_dir, local_files_only=True,
                                                    trust_remote_code=False, use_safetensors=True,
-                                                   dtype=torch.float32)
+                                                   low_cpu_mem_usage=True,
+                                                   dtype=torch.bfloat16 if precision == "bf16" else torch.float32)
         if sum(p.numel() for p in base.parameters()) != source["base_parameters"]:
             raise ValueError("Base parameter count mismatch")
         model = PeftModel.from_pretrained(base, adapter, is_trainable=False,
@@ -123,8 +138,19 @@ class LocalLoraChatBackend:
         if hash_file(model_dir / "model.safetensors") != digest or hash_file(
                 adapter / "adapter_model.safetensors") != source["adapter_sha256"]:
             raise RuntimeError("Experimental model files changed during load")
+        if precision == "bf16":
+            from .learning.vnext_train_smoke import assess_model, retention_regressions
+            observed = assess_model(model, tokenizer, anchor)
+            if retention_regressions(pilot["adapted_rows"], observed):
+                raise RuntimeError("BF16 failed pilot retention; use fp32")
+        memory = process.memory_info()
         return cls(model, tokenizer, {
-            "backend_id": "vnext_lora_chat_experimental", "model_version": "Qwen2.5-0.5B + pilot LoRA",
+            "backend_id": "vnext_lora_chat_experimental", "model_version": "Qwen2.5-0.5B + experimental LoRA",
+            "precision": precision, "load_seconds": round(time.monotonic() - started, 3),
+            "ram_available_before_mib": round(available / 2**20),
+            "rss_before_mib": round(before_rss / 2**20),
+            "rss_loaded_mib": round(memory.rss / 2**20),
+            "peak_working_set_mib": round(memory.peak_wset / 2**20) if hasattr(memory, "peak_wset") else None,
             "base_sha256": digest, "adapter_sha256": source["adapter_sha256"],
             "source_attempt_id": source["attempt_id"], "supports_training": False,
             "supports_generation": True, "registry_managed": False,
@@ -137,6 +163,7 @@ class LocalLoraChatBackend:
     def chat(self, prompt, history, *, max_new_tokens, temperature, top_k,
              repetition_penalty, min_new_tokens):
         import copy
+        import time
         import torch
 
         if not isinstance(prompt, str) or not prompt.strip():
@@ -169,6 +196,7 @@ class LocalLoraChatBackend:
         config.max_new_tokens = max_new_tokens
         config.pad_token_id = self.tokenizer.eos_token_id
         inputs = torch.tensor([ids], dtype=torch.long)
+        started = time.monotonic()
         with torch.inference_mode():
             output = self.model.generate(input_ids=inputs, attention_mask=torch.ones_like(inputs),
                                          generation_config=config, use_cache=True)
@@ -180,4 +208,5 @@ class LocalLoraChatBackend:
             raise RuntimeError("Experimental model produced an empty answer")
         return {"answer": answer,
                 "done_reason": "stop" if generated and generated[-1] in eos else "length",
-                "prompt_tokens": len(ids), "output_tokens": len(generated)}
+                "prompt_tokens": len(ids), "output_tokens": len(generated),
+                "seconds": round(time.monotonic() - started, 3)}

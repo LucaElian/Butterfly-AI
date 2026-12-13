@@ -89,7 +89,7 @@ def pilot_cases(seed):
 def case_messages(case):
     from .vnext_learning import SYSTEM
 
-    messages = [{"role": "system", "content": SYSTEM}]
+    messages = [{"role": "system", "content": case.get("system", SYSTEM)}]
     for user, assistant in case["history"]:
         messages.extend([{"role": "user", "content": user},
                          {"role": "assistant", "content": assistant}])
@@ -293,10 +293,12 @@ def continuation_cycle(model, tokenizer, source, anchor, old_development, report
         save_json(path, report)
 
 
-def run(model_dir, *, autonomy_idle=False, pilot=False, continuation=False):
+def run(model_dir, *, autonomy_idle=False, pilot=False, continuation=False, study=False,
+        stop_requested=None):
     if not autonomy_idle:
         raise SystemExit("Stop all Autonomy/practice processes before passing --autonomy-idle.")
-    path = ROOT / "reports" / ("vnext-train-continuation-latest.json" if continuation
+    path = ROOT / "reports" / ("vnext-study-latest.json" if study
+                              else "vnext-train-continuation-latest.json" if continuation
                               else "vnext-train-pilot-latest.json" if pilot
                               else "vnext-train-smoke-latest.json")
     attempt = uuid.uuid4().hex
@@ -312,7 +314,8 @@ def run(model_dir, *, autonomy_idle=False, pilot=False, continuation=False):
         from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
         from peft import LoraConfig, TaskType, PeftModel, get_peft_model
 
-        report["training_mode"] = ("bounded_continual_lora" if continuation
+        report["training_mode"] = ("bounded_broad_study_lora" if study
+                                   else "bounded_continual_lora" if continuation
                                    else "bounded_supervised_lora" if pilot else "smoke")
         model_dir = Path(model_dir).resolve()
         if not model_dir.is_dir():
@@ -329,12 +332,25 @@ def run(model_dir, *, autonomy_idle=False, pilot=False, continuation=False):
                 or config.num_attention_heads != 14 or config.num_key_value_heads != 2):
             raise ValueError("Pilot requires Qwen2.5 0.5B architecture")
         report["base_sha256"] = hash_file(model_dir / "model.safetensors")
-        if continuation:
+        if continuation or study:
             source = json.loads((ROOT / "reports" / "vnext-train-pilot-latest.json").read_text(encoding="utf-8"))
             source_adapter, old_development, anchor = validate_pilot_source(source, ROOT, report["base_sha256"])
             report.update(source_attempt_id=source["attempt_id"],
                           source_adapter_sha256=source["adapter_sha256"],
                           source_adapter_path=source["adapter_path"])
+            source_digest = source["adapter_sha256"]
+            previous = None
+            if study:
+                from .vnext_study import accepted_source
+                recovered = accepted_source(ROOT, source, anchor)
+                if recovered is not None:
+                    source_adapter, previous = recovered
+                    source_digest = previous["adapter_sha256"]
+                    report.update(source_attempt_id=previous["attempt_id"],
+                                  source_adapter_sha256=source_digest,
+                                  source_adapter_path=previous["adapter_path"])
+        if stop_requested is not None and stop_requested():
+            raise KeyboardInterrupt()
         report["phase"] = "load"
         tokenizer = AutoTokenizer.from_pretrained(model_dir, local_files_only=True, trust_remote_code=False)
         base = AutoModelForCausalLM.from_pretrained(model_dir, local_files_only=True,
@@ -345,7 +361,7 @@ def run(model_dir, *, autonomy_idle=False, pilot=False, continuation=False):
             raise ValueError("Unexpected base parameter count")
         base.config.use_cache = False
         model = (PeftModel.from_pretrained(base, source_adapter, is_trainable=True, local_files_only=True)
-                 if continuation else get_peft_model(base, LoraConfig(task_type=TaskType.CAUSAL_LM, r=4,
+                 if continuation or study else get_peft_model(base, LoraConfig(task_type=TaskType.CAUSAL_LM, r=4,
                                                lora_alpha=8, lora_dropout=0,
                                                target_modules=["q_proj", "v_proj"], bias="none")))
         trainable = [(n, p) for n, p in model.named_parameters() if p.requires_grad]
@@ -354,7 +370,10 @@ def run(model_dir, *, autonomy_idle=False, pilot=False, continuation=False):
         report.update(base_parameters=total, trainable_parameters=sum(p.numel() for _, p in trainable),
                       training_example_sha256=fingerprint([MESSAGES, ANSWER]), phase="train")
         save_json(path, report)
-        if continuation:
+        if study:
+            from .vnext_study import cycle
+            cycle(model, tokenizer, source, anchor, previous, report, path, stop_requested)
+        elif continuation:
             continuation_cycle(model, tokenizer, source, anchor, old_development, report, path)
         elif pilot:
             seed = secrets.randbits(32)
@@ -391,8 +410,11 @@ def run(model_dir, *, autonomy_idle=False, pilot=False, continuation=False):
         if any(p.grad is not None for p in model.parameters() if not p.requires_grad):
             raise RuntimeError("Unexpected frozen parameter gradient")
         report["phase"] = "save_adapter"
-        if not continuation or report.get("accepted_cycles", 0):
-            adapter = ROOT / "training_state" / ("vnext-continuation" if continuation
+        if stop_requested is not None and stop_requested():
+            raise KeyboardInterrupt()
+        if not (continuation or study) or report.get("accepted_cycles", 0):
+            adapter = ROOT / "training_state" / ("vnext-study" if study
+                                                 else "vnext-continuation" if continuation
                                                  else "vnext-pilot" if pilot else "vnext-smoke") / attempt
             model.save_pretrained(adapter, safe_serialization=True)
             weights = adapter / "adapter_model.safetensors"
@@ -401,7 +423,7 @@ def run(model_dir, *, autonomy_idle=False, pilot=False, continuation=False):
         else:
             report["adapter_path"] = None
             report["adapter_sha256"] = None
-        if continuation and hash_file(source_adapter / "adapter_model.safetensors") != source["adapter_sha256"]:
+        if (continuation or study) and hash_file(source_adapter / "adapter_model.safetensors") != source_digest:
             raise RuntimeError("Source adapter changed during experiment")
         if hash_file(model_dir / "model.safetensors") != report["base_sha256"]:
             raise RuntimeError("Base checkpoint changed during experiment")
@@ -413,4 +435,7 @@ def run(model_dir, *, autonomy_idle=False, pilot=False, continuation=False):
         report.update(status="error", error_type=type(exc).__name__)
     report["seconds"] = round(time.monotonic() - started, 3)
     save_json(path, report)
+    if study and report["status"] == "complete" and report.get("accepted_cycles") == 1:
+        # Commit the accepted pointer only after artifact and report are complete.
+        save_json(ROOT / "reports" / "vnext-study-accepted.json", report)
     return report
