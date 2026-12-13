@@ -29,14 +29,16 @@ def train_steps(model, batch, *, steps=STEPS):
     return train_batches(model, [batch] * steps)
 
 
-def train_batches(model, batches, *, progress=None):
+def train_batches(model, batches, *, progress=None, learning_rate=1e-4):
     import torch
 
     trainable = [p for p in model.parameters() if p.requires_grad]
     if not trainable or not 1 <= len(batches) <= PILOT_BATCHES:
         raise ValueError("Invalid trainable parameter set or batch count")
     before = [p.detach().clone() for p in trainable]
-    optimizer = torch.optim.AdamW(trainable, lr=1e-4)
+    if not math.isfinite(learning_rate) or not 0 < learning_rate <= 1e-4:
+        raise ValueError("Invalid study learning rate")
+    optimizer = torch.optim.AdamW(trainable, lr=learning_rate)
     model.train()
     losses, times = [], []
     for batch in batches:
@@ -111,7 +113,8 @@ def assess_model(model, tokenizer, cases, *, progress=None):
         input_ids = torch.tensor([ids], dtype=torch.long)
         with torch.inference_mode():
             output = model.generate(input_ids=input_ids, attention_mask=torch.ones_like(input_ids),
-                                    max_new_tokens=PILOT_NEW_TOKENS, do_sample=False,
+                                    max_new_tokens=12 if case["family"].startswith(("route_", "intent_"))
+                                    else PILOT_NEW_TOKENS, do_sample=False,
                                     pad_token_id=tokenizer.eos_token_id, use_cache=True)
         generated = output[0, len(ids):].tolist()
         eos = model.generation_config.eos_token_id
@@ -323,6 +326,8 @@ def run(model_dir, *, autonomy_idle=False, pilot=False, continuation=False, stud
         available = psutil.virtual_memory().available
         report["available_ram_gib"] = round(available / 2**30, 2)
         if available < 6 * 2**30:
+            report["stop_reason"] = "insufficient_ram"
+            report["required_ram_gib"] = 6
             raise RuntimeError("At least 6 GiB available RAM required for pilot")
         torch.manual_seed(41)
         torch.set_num_threads(min(4, max(1, psutil.cpu_count(logical=True) or 1)))
@@ -355,7 +360,7 @@ def run(model_dir, *, autonomy_idle=False, pilot=False, continuation=False, stud
         tokenizer = AutoTokenizer.from_pretrained(model_dir, local_files_only=True, trust_remote_code=False)
         base = AutoModelForCausalLM.from_pretrained(model_dir, local_files_only=True,
                                                   trust_remote_code=False, use_safetensors=True,
-                                                  dtype=torch.float32)
+                                                  dtype=torch.float32, low_cpu_mem_usage=True)
         total = sum(p.numel() for p in base.parameters())
         if not 450_000_000 <= total <= 550_000_000:
             raise ValueError("Unexpected base parameter count")
@@ -437,5 +442,5 @@ def run(model_dir, *, autonomy_idle=False, pilot=False, continuation=False, stud
     save_json(path, report)
     if study and report["status"] == "complete" and report.get("accepted_cycles") == 1:
         # Commit the accepted pointer only after artifact and report are complete.
-        save_json(ROOT / "reports" / "vnext-study-accepted.json", report)
+        save_json(ROOT / "reports" / "vnext-study-v2-accepted.json", report)
     return report

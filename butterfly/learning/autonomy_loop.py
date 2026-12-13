@@ -111,8 +111,20 @@ def run_autonomy_loop(
             last_report = study_run(lora_model_dir, autonomy_idle=True, study=True,
                                     stop_requested=stop_path.exists)
             completed += 1
-            print("LoRA study:", last_report.get("status"), last_report.get("study_decision"),
+            print("LoRA study:", last_report.get("status"),
+                  last_report.get("study_decision") or last_report.get("stop_reason")
+                  or last_report.get("error_type") or "-",
                   last_report.get("saved_path"))
+            if last_report.get("study_evaluation"):
+                evaluation = last_report["study_evaluation"]
+                for key in ("baseline", "adapted", "protected_baseline", "protected_adapted"):
+                    metric = evaluation[key]
+                    print(f"  {key}: {metric['correct']}/{metric['total']}")
+                print("  regressions:", len(evaluation["regressions"]),
+                      "wrong concrete goals:", len(evaluation.get("wrong_concrete_goals", [])),
+                      "invalid abstentions:", len(evaluation.get("invalid_abstentions", [])))
+            if last_report.get("resources"):
+                print("  resources:", last_report["resources"])
             if last_report.get("status") != "complete" or not last_report.get("accepted_cycles"):
                 break
             if completed >= cycles or stop_path.exists():

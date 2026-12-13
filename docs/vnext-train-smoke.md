@@ -219,3 +219,28 @@ No precision changes during training. The chat flag selects only a
 locally validated accepted study artifact, otherwise the original pilot.
 Routing predictions from neural study are not wired into action dispatch.
 No registry promotion or base checkpoint mutation.
+
+
+### Study v2: replay and precision of diagnostics
+
+Real study v1 attempt 28d903a704654bb683ca520e4a6e2aae (the initial
+low-memory attempt) was blocked; the subsequent completed run improved
+0/37 to 11/37 but lost one protected filename formatting case (11/34
+to 10/34). Four previously invalid ambiguity answers became incorrect
+concrete "corte" decisions. The candidate was correctly rejected.
+V2 reserves eight of 24 optimizer steps for original pilot *training*
+examples, eight for the complete existing intent development bank
+(including its four ambiguous orders), and eight for balanced tool
+routing practice. Learning rate is halved to 5e-5. It clarifies the
+intent output contract rather than asking for a field name and a bare
+value simultaneously. The unchanged reserved cases are remeasured
+under the new protocol; results are not directly comparable to v1.
+No acceptance thresholds are relaxed. Invalid abstention and wrong
+concrete goal are reported separately. A distinct accepted pointer
+preserves any v1 artifact; v2 starts from the verified pilot.
+Short classification answers have a 12-token budget; other tasks retain
+48. The run samples RSS and available RAM between operations and stops
+cooperatively below 1.5 GiB available; the 6 GiB startup guard is unchanged.
+These sampled values are not hard peak measurements. The loop prints
+scores, error classes and resource observations without requiring
+manual JSON extraction. No unverified web/user data is used.
